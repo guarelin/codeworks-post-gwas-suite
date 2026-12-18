@@ -13,10 +13,11 @@ process LDSC_PREP_SUMSTATS {
 
     script:
         def ref = ref_ld.name.replace('.l2.ldscore.parquet', '')
+        def n_col = (meta.trait_type == 'survival' && params.ldsc_survival_n == 'events') ? 'n_events' : 'n'
         """
         ldsc_prep_sumstats.py \\
             --input ${sumstats} --ref ${ref} --analysis ${meta.analysis} \\
-            --min-snps ${params.ldsc_min_snps} \\
+            --min-snps ${params.ldsc_min_snps} --n-col ${n_col} \\
             --out ${meta.analysis}.ldsc.parquet --report ${meta.analysis}.ldsc_prep.json
         """
 

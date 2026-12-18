@@ -3,7 +3,8 @@
 Convert one sumstats file to GWAS-SSF (I/O standard v0 column names), without changing build.
 
 Formats:
-  gwas-ssf  already GWAS-SSF; checked, chromosome normalised, n filled from --n if missing
+  gwas-ssf  already GWAS-SSF (incl. pmbb-nf-toolkit-saige-family output: N, N_event, N_censor, N_case, N_ctrl
+            are renamed to n, n_events, n_censored, n_cases, n_controls); n filled from --n if missing
   saige     raw SAIGE step 2 output (CHR POS MarkerID Allele1 Allele2 AF_Allele2 BETA SE p.value N...);
             effects refer to Allele2
   jck_cox   Johnathan's coxph result.txt: one 'chr:pos:A:B:beta:se:p' per line. The effect allele is
@@ -24,8 +25,14 @@ SAIGE_MAP = {'CHR': 'chromosome', 'POS': 'base_pair_location', 'MarkerID': 'vari
              'AF_Allele2': 'effect_allele_frequency', 'p.value': 'p_value'}
 
 
+# Sample-size columns as pmbb-nf-toolkit-saige-family writes them (GWAS-SSF names otherwise), mapped to
+# lower-case GWAS-SSF-style names. n_events is what LDSC uses for survival traits (--ldsc_survival_n events).
+SSF_ALIASES = {'N': 'n', 'N_event': 'n_events', 'N_censor': 'n_censored', 'N_case': 'n_cases', 'N_ctrl': 'n_controls'}
+
+
 def from_gwas_ssf(path):
-    return pd.read_table(path, dtype={'chromosome': str})
+    df = pd.read_table(path, dtype={'chromosome': str})
+    return df.rename(columns={k: v for k, v in SSF_ALIASES.items() if k in df.columns and v not in df.columns})
 
 
 def from_saige(path):
@@ -39,9 +46,11 @@ def from_saige(path):
     elif {'N_case', 'N_ctrl'} <= set(df.columns):
         out['n'] = df['N_case'] + df['N_ctrl']
         out['n_cases'] = df['N_case']
+        out['n_controls'] = df['N_ctrl']
     elif {'N_event', 'N_censor'} <= set(df.columns):
         out['n'] = df['N_event'] + df['N_censor']
         out['n_events'] = df['N_event']
+        out['n_censored'] = df['N_censor']
     return out
 
 

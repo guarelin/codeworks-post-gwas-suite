@@ -18,6 +18,23 @@ nextflow run . -profile docker \
 Keep the pipeline in a path without spaces: Nextflow adds `bin/` to the container PATH unquoted, so a space in the
 path breaks every `bin/` script under Docker.
 
+## Building references (`--mode references`)
+
+Builds reference files from clean public sources into `--outdir` and writes `reference_sheet.csv` for the
+analysis mode. Recipe so far: 1000 Genomes phase 3 (hg19) to per-population PLINK panels.
+
+```bash
+nextflow run . -profile docker --mode references --outdir ~/references/post-gwas-suite \
+    --kg_vcf_dir ~/path/to/existing/1kg/vcfs --kg_populations EUR,AFR -resume
+```
+
+- File names come from the release's index page (chrX's version tag differs from the autosomes').
+- VCFs already in `--kg_vcf_dir` (or downloaded by a previous references run) are used in place when the VCF and its
+  `.tbi` are complete BGZF files; anything missing or broken (e.g. an HTML error page saved as `.vcf.gz`) is
+  downloaded again and checked.
+- `checksums.md5` is a lock: once written, any md5 change fails the run.
+- Use `--publish_dir_mode link` to hard-link instead of copy when the work directory is on the same disk.
+
 ## Sumstats sheet
 
 | Column | Required | Notes |

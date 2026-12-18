@@ -93,4 +93,28 @@ nextflow_pipeline {
             assert workflow.trace.tasks().size() == 46
         }
     }
+
+    test("core: references mode wires the 1000 Genomes recipe (stub)") {
+        tag "core"
+        options "-stub-run"
+        when {
+            params {
+                outdir = "$outputDir"
+                mode = 'references'
+                kg_index_html = "${baseDir}/tests/data/references/kg_phase3_index.html"
+                references_chromosomes = ['22', 'X']
+                kg_populations = ['EUR', 'AFR']
+            }
+        }
+        then {
+            assert workflow.success
+            // KG_RESOLVE_FILES; DOWNLOAD_CHECKED 2x (VCF + .tbi) per chromosome + the panel = 5; KG_CHECK_LOCK;
+            // KG_POP_KEEP; KG_VCF_TO_BFILE 2 populations x 2 chromosomes = 4; WRITE_REFERENCE_SHEET
+            assert workflow.trace.tasks().size() == 13
+            def sheet = path("$outputDir/reference_sheet.csv").readLines()
+            assert sheet[0] == 'resource,path,build,ancestry,format'
+            assert sheet.drop(1).collect { it.split(',')[3] }.toSet() == ['EUR', 'AFR'] as Set
+            assert sheet.drop(1).every { it.contains('/1kg_phase3_hg19/plink/') && it.contains('.chr{chr},19,') }
+        }
+    }
 }

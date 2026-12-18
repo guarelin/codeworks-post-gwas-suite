@@ -40,4 +40,25 @@ def test_apply_bim_liftover_keeps_rows_and_order():
     assert out.loc[1, ['a1', 'a2']].tolist() == ['N', '.'] and out.loc[1, 'pos'] == 1000   # previous kept position
     assert (out['cm'] == 0).all()
     assert c == {'input': 6, 'unmapped': 1, 'chromosome_changed_or_non_primary': 1, 'dropped_out_of_order': 1,
-                 'minus_strand_complemented': 1, 'kept': 3}
+                 'minus_strand_complemented': 1, 'ids_rewritten': 0, 'kept': 3}
+
+
+def test_positional_ids_are_rewritten_in_the_new_build():
+    bim = pd.DataFrame([['22', '22:100:A:G', 0, 100, 'A', 'G'], ['22', 'chr22:200:A:C', 0, 200, 'A', 'C'],
+                        ['22', 'rs5', 0, 300, 'C', 'T']], columns=BIM_COLS)
+    lo = lifted([['chr22', 999, 1000, '0', 0, '+'], ['chr22', 1999, 2000, '1', 0, '-'], ['chr22', 2999, 3000, '2', 0, '+']])
+    out, c = apply_bim_liftover(bim, lo)
+    assert out['id'].tolist() == ['22:1000:A:G', 'chr22:2000:T:G', 'rs5'] and c['ids_rewritten'] == 2
+
+
+def test_refuses_to_overwrite_its_input(tmp_path):
+    import subprocess
+    src = tmp_path / 'p.bim'
+    src.write_text('22\tv1\t0\t100\tA\tG\n')
+    (tmp_path / 'in').mkdir()
+    (tmp_path / 'in' / 'p.bim').symlink_to(src)
+    script = os.path.join(os.path.dirname(__file__), '..', '..', 'bin', 'liftover_bim.py')
+    r = subprocess.run([sys.executable, script, '--bim', 'in/p.bim', '--chain', 'x', '--out', 'in/p.bim',
+                        '--report', 'r.json'], cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode != 0 and 'refusing' in r.stderr
+    assert src.read_text() == '22\tv1\t0\t100\tA\tG\n'

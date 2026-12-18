@@ -106,3 +106,14 @@ def test_qc_drops_and_counts():
 def test_lambda_gc_null_is_about_one():
     rng = np.random.default_rng(0)
     assert abs(lambda_gc(rng.uniform(size=200000)) - 1) < 0.02
+
+
+def test_saige_family_ssf_sample_size_columns(tmp_path):
+    f = tmp_path / 'als.saige.gz'
+    pd.DataFrame({'phenotype': ['event'], 'chromosome': ['19'], 'base_pair_location': [17752689],
+                  'variant_id': ['chr19:17752689:A:C'], 'other_allele': ['A'], 'effect_allele': ['C'],
+                  'effect_allele_frequency': [0.37], 'beta': [0.0986], 'standard_error': [0.0243],
+                  'p_value': [5.08e-05], 'N': [4477], 'N_event': [3748], 'N_censor': [729]}
+                 ).to_csv(f, sep='\t', index=False, compression='gzip')
+    r = convert(str(f), 'gwas-ssf').iloc[0]
+    assert (r.n, r.n_events, r.n_censored, r.effect_allele) == (4477, 3748, 729, 'C')

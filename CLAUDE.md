@@ -32,6 +32,11 @@
   staged next to the original .bed/.fam (no genotype copy). Dropped variants (unmapped, other chromosome, or outside the
   longest non-decreasing run of new positions per chromosome) keep their row with ID liftover_dropped_<row>, alleles N/.
   and the previous kept position. Everything downstream matches on position + A/C/G/T alleles, so they never match.
+- Modes: `--mode analysis` (POST_GWAS in main.nf) or `--mode references` (subworkflows/references: build reference
+  files into outdir, write reference_sheet.csv). Recipes resolve file names from server indexes, reuse complete local
+  files in place (BGZF magic + EOF block), download the rest with checks (bin/download_checked.py), and keep an md5 lock.
+- Never write to a staged input: with `stageAs: 'dir/*'`, `x.name` includes the dir prefix, and writing it goes
+  through the symlink to the user's file (this overwrote a fixture once). Write outputs to their own directory.
 - CLUMP (subworkflows/clump): ported from pmbb-nf-toolkit-plink2-clump @ b50b4d0 (docs/provenance.md); keep its
   process names and bin/ scripts unchanged so fixes can move both ways. Runs in pennbiobank/plink2-clump:1.0.0.
 - Out of scope: PRS weights (P+T, PRS-CS(x), LDpred2: separate PRS pipeline, see GenoPred) and plink2-score.

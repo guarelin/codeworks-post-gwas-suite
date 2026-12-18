@@ -16,6 +16,7 @@ include { WRITE_RUN_PLAN }     from './modules/write_run_plan'
 include { LDSC }               from './subworkflows/ldsc'
 include { CLUMP }              from './subworkflows/clump'
 include { LIFTOVER_PANEL }     from './modules/liftover_panel'
+include { REFERENCES }         from './subworkflows/references'
 
 /*
  * Analyses: the references each one needs (resource names in the reference sheet, matched to the
@@ -220,7 +221,18 @@ def toList(x) {
 
 workflow {
     validateParameters()
+    if (!(params.mode in ['analysis', 'references'])) error "--mode must be analysis or references, not '${params.mode}'"
+    if (params.mode == 'references') {
+        log.info "post-gwas-suite ${workflow.manifest.version}: building references into ${params.outdir}"
+        REFERENCES()
+    } else {
+        if (!params.sumstats_sheet) error '--sumstats_sheet is required (or use --mode references)'
+        POST_GWAS()
+    }
+}
 
+// The analysis mode: HARMONIZE, then every analysis the plan runs.
+workflow POST_GWAS {
     log.info """\
         post-gwas-suite ${workflow.manifest.version}
         ==================================================

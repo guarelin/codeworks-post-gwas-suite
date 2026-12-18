@@ -12,9 +12,12 @@ process LDSC_PANEL_PLINK {
 
     script:
         def prefix  = ld_files[0].toString().replaceAll(/\.(bed|pgen)$/, '')
-        def extract = !hm3.name.startsWith('NO_FILE') ? "--extract bed0 ${hm3}" : ''
+        def use_hm3 = !hm3.name.startsWith('NO_FILE')
+        def extract = use_hm3 ? '--extract bed0 hm3.bed' : ''
+        def unzip = use_hm3 ? (hm3.name.endsWith('.gz') ? "zcat ${hm3} > hm3.bed" : "ln -s ${hm3} hm3.bed") : ''
         def keepArg = !keep.name.startsWith('NO_FILE') ? "--keep ${keep}" : ''
         """
+        ${unzip}
         plink2 --${ld_format} ${prefix} \\
             --chr ${chr} \\
             --snps-only just-acgt --max-alleles 2 \\

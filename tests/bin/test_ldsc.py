@@ -108,3 +108,12 @@ def test_parse_rg_log_and_summarise(tmp_path):
     meta = pd.DataFrame({'analysis': ['a', 'b', 'c'], 'ancestry': ['EUR'] * 3})
     out = summarise([str(tmp_path / 'a.ldsc_rg.log')], meta)
     assert out.columns[:3].tolist() == ['p1', 'p2', 'ancestry'] and out['ancestry'].tolist() == ['EUR', 'EUR']
+
+
+def test_prep_uses_n_events_for_survival_and_falls_back():
+    ss = ssf([['1', 100, 'A', 'G', 0.2, 0.1, 0.3, 0.05, 'v1', 1000]]).assign(n_events=800)
+    ref = pd.DataFrame({'CHR': [1], 'SNP': ['rs1'], 'BP': [100]})
+    out, c = prep(ss, ref, 'n_events')
+    assert out['N'].tolist() == [800] and c['n_column'] == 'n_events'
+    out, c = prep(ss.drop(columns='n_events'), ref, 'n_events')
+    assert out['N'].tolist() == [1000] and 'n_column_fallback' in c

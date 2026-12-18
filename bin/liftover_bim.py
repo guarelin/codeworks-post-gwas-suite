@@ -10,7 +10,8 @@ when the variant lands on the minus strand (the .bed codes genotypes by allele c
 
 Every other variant stays in its row (the .bed still has it) but is made unusable: ID liftover_dropped_<row>,
 alleles N / . (never match A/C/G/T sumstats; dropped by plink2 --snps-only just-acgt), and the position of the
-previous kept variant so the file stays sorted. cM is set to 0 (not valid after liftover).
+previous kept variant so the file stays sorted. cM is set to 0 (not valid after liftover). Positional IDs
+(chr:pos:A:B) of kept variants are rewritten in the new build; rsIDs are kept.
 """
 import argparse
 import bisect
@@ -22,7 +23,7 @@ import tempfile
 import numpy as np
 import pandas as pd
 
-from sumstats_utils import PRIMARY_CHROMS, complement, normalize_chrom
+from sumstats_utils import POSITIONAL_ID, PRIMARY_CHROMS, complement, normalize_chrom
 
 BIM_COLS = ['chr', 'id', 'cm', 'pos', 'a1', 'a2']
 
@@ -76,6 +77,15 @@ def apply_bim_liftover(bim, lifted):
     out.loc[minus, 'a1'] = complement(out.loc[minus, 'a1'])
     out.loc[minus, 'a2'] = complement(out.loc[minus, 'a2'])
 
+    # positional IDs (chr:pos:A:B) are rewritten in the new build, like liftover_sumstats.py; rsIDs are kept
+    ids = out['id'].astype(str).str.extract(POSITIONAL_ID)
+    positional = keep & ids[1].notna()
+    a3 = ids[3].where(~minus, complement(ids[3].fillna('')))
+    a4 = ids[4].where(~minus, complement(ids[4].fillna('')))
+    new_ids = ids[0].fillna('') + out['chr_n'] + ':' + out['pos'].astype(str) + ':' + a3 + ':' + a4
+    out.loc[positional, 'id'] = new_ids[positional]
+    counts['ids_rewritten'] = int(positional.sum())
+
     drop = ~keep
     out.loc[drop, 'id'] = ['liftover_dropped_%d' % i for i in out.index[drop]]
     out.loc[drop, 'a1'] = 'N'
@@ -97,6 +107,11 @@ def main():
     p.add_argument('--report', required=True)
     p.add_argument('--min-kept-fraction', type=float, default=0.9)
     a = p.parse_args()
+    # never overwrite the input (it is usually a symlink to the user's genotype files)
+    if os.path.exists(a.out) and (os.path.islink(a.out) or os.path.realpath(a.out) == os.path.realpath(a.bim)):
+        raise SystemExit('refusing to write %s: it is the input .bim or a symlink' % a.out)
+    if os.path.realpath(a.out) == os.path.realpath(a.bim):
+        raise SystemExit('refusing to write %s: same file as the input .bim' % a.out)
     bim = pd.read_csv(a.bim, sep=r'\s+', header=None, names=BIM_COLS, dtype={'chr': str, 'id': str, 'a1': str, 'a2': str})
     with tempfile.TemporaryDirectory(dir='.') as wd:
         bed, out_bed, unmapped = (os.path.join(wd, x) for x in ('in.bed', 'out.bed', 'unmapped.bed'))
