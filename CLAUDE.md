@@ -28,6 +28,13 @@
 - Liftover (bin/liftover_sumstats.py): BED6 `[P-1, P)` with row IDs, strand recorded, alleles complemented on `-`,
   alt contigs / chromosome changes / post-lift collisions dropped. The old Snakemake `[P, P+1)` method was 2 bp low
   on reverse-strand chains and wrong at chain-block edges (checked against Ensembl, ../scripts/verify_liftover.py).
+- hg19 ld_panel (bfile): LIFTOVER_PANEL (bin/liftover_bim.py) writes a lifted .bim with the same rows in the same order,
+  staged next to the original .bed/.fam (no genotype copy). Dropped variants (unmapped, other chromosome, or outside the
+  longest non-decreasing run of new positions per chromosome) keep their row with ID liftover_dropped_<row>, alleles N/.
+  and the previous kept position. Everything downstream matches on position + A/C/G/T alleles, so they never match.
+- CLUMP (subworkflows/clump): ported from pmbb-nf-toolkit-plink2-clump @ b50b4d0 (docs/provenance.md); keep its
+  process names and bin/ scripts unchanged so fixes can move both ways. Runs in pennbiobank/plink2-clump:1.0.0.
+- Out of scope: PRS weights (P+T, PRS-CS(x), LDpred2: separate PRS pipeline, see GenoPred) and plink2-score.
 - LDSC (subworkflows/ldsc): h2 and rg share the reference and LDSC_PREP_SUMSTATS. rg jobs (`rgJobs()` in main.nf)
   are within ancestry: focal traits (`--ldsc_rg_focal`) vs every non-focal trait, or all pairs when unset.
   External consortium sumstats are just more sheet rows. Cross-ancestry rg is Popcorn's job.

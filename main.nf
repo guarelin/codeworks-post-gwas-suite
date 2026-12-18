@@ -14,6 +14,8 @@ include { validateParameters } from 'plugin/nf-schema'
 include { HARMONIZE }          from './subworkflows/harmonize'
 include { WRITE_RUN_PLAN }     from './modules/write_run_plan'
 include { LDSC }               from './subworkflows/ldsc'
+include { CLUMP }              from './subworkflows/clump'
+include { LIFTOVER_PANEL }     from './modules/liftover_panel'
 
 /*
  * Analyses: the references each one needs (resource names in the reference sheet, matched to the
@@ -24,7 +26,7 @@ include { LDSC }               from './subworkflows/ldsc'
 def analysesSpec() { return [
     harmonize        : [needs: [],                                           per: 'sumstats', implemented: true ],
     qc_plots         : [needs: [],                                           per: 'sumstats', implemented: false],
-    clump            : [needs: ['ld_panel'],                                 per: 'sumstats', implemented: false],
+    clump            : [needs: ['ld_panel'],                                 per: 'sumstats', implemented: true ],
     known_loci       : [needs: ['known_loci'],                               per: 'sumstats', implemented: false],
     ldsc_h2          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'sumstats', implemented: true ],
     ldsc_partitioned : [needs: ['ldsc_baseline', 'ldsc_w_ld', 'ldsc_frq'],   per: 'sumstats', implemented: false],
@@ -33,10 +35,7 @@ def analysesSpec() { return [
     meta             : [needs: [],                                           per: 'group',    implemented: false],
     magma            : [needs: ['magma_gene_loc', 'magma_bfile'],            per: 'sumstats', implemented: false],
     smr              : [needs: ['smr_bld', 'smr_besd'],                      per: 'sumstats', implemented: false],
-    prs_pt           : [needs: ['ld_panel'],                                 per: 'sumstats', implemented: false],
-    prs_cs           : [needs: ['prscs_ld'],                                 per: 'sumstats', implemented: false],
-    ldpred2          : [needs: ['ldpred2_ld'],                               per: 'sumstats', implemented: false],
-    score_eval       : [needs: ['target_genotypes', 'target_phenotypes'],    per: 'sumstats', implemented: false],
+    // PRS weights (P+T, PRS-CS, PRS-CSx, LDpred2) and scoring are out of scope: separate PRS pipeline / plink2-score.
 ] }
 
 def formats() { return ['gwas-ssf', 'saige', 'jck_cox', 'wtcoxg'] }
@@ -82,19 +81,23 @@ def readSumstatsSheet(String path, List formats, Map builds) {
 
 /*
  * Reference sheet: resource,path,build  (+ optional ancestry, default ALL; format, for PLINK filesets:
- * bfile (default) or pfile). Returns [resource: [ancestry: [path:, format:]]].
- * Build-specific resources must be hg38 (or NA if build-free).
+ * bfile (default) or pfile). Returns [resource: [ancestry: [path:, format:, build:]]].
+ * Build-specific resources must be hg38 (or NA if build-free). The one exception is an hg19 ld_panel in bfile
+ * format, whose .bim is lifted in the run (LIFTOVER_PANEL) without copying the genotypes.
  */
 def readReferenceSheet(String path, Map builds) {
     if (!path) return [:]
     def refs = [:]
     readCsv(path, 'reference_sheet').each { r ->
         def b = r.build?.toLowerCase()
-        if (b && b != 'na' && builds[b] != '38')
-            error "reference_sheet line ${r._line}: ${r.resource} is build ${r.build}; the suite works on hg38 only (lift or rebuild it)"
         def fmt = (r.format ?: 'bfile').replaceAll('^-+', '')
         if (!(fmt in ['bfile', 'pfile'])) error "reference_sheet line ${r._line}: format must be bfile or pfile, not '${r.format}'"
-        refs.get(r.resource, [:])[(r.ancestry ?: 'ALL').toUpperCase()] = [path: r.path, format: fmt]
+        def build = (!b || b == 'na') ? 'NA' : builds[b]
+        if (!build) error "reference_sheet line ${r._line}: unknown build '${r.build}'"
+        def liftable = r.resource == 'ld_panel' && fmt == 'bfile' && build == '19'
+        if (build != 'NA' && build != '38' && !liftable)
+            error "reference_sheet line ${r._line}: ${r.resource} is build ${r.build}; only hg38 resources are accepted, except an hg19 ld_panel in bfile format (lifted in the run)"
+        refs.get(r.resource, [:])[(r.ancestry ?: 'ALL').toUpperCase()] = [path: r.path, format: fmt, build: build]
     }
     return refs
 }
@@ -140,13 +143,27 @@ def optFile(Map ref, String placeholder) {
 }
 
 /*
+ * ld_panel filesets per (ancestry, chromosome): [anc, chr, fmt, [files], lift_key]. lift_key is the .bim path when
+ * the panel is hg19 (LIFTOVER_PANEL replaces the .bim), else null.
+ */
+def panelSpecs(List ancestries, Map refs, List chrs) {
+    return ancestries.unique().collectMany { anc ->
+        def panel = findRef(refs, 'ld_panel', anc)
+        chrs.collect { c ->
+            def files = ldFiles(panel.path, panel.format, c)
+            [anc, c, panel.format, files, panel.build == '19' ? files[1].toString() : null]
+        }
+    }
+}
+
+/*
  * LD score inputs for each ancestry in `ancestries`: precomputed (ldsc_ref_ld, a path to the
  * .l2.ldscore.(parquet|gz) files, with {chr} if split by chromosome; M files sit next to them) wins over
  * computing from ld_panel (+ optional hm3_snps BED and ld_panel_keep sample list).
- * Returns [panels: [[anc, chr, fmt, files, hm3, keep]], precomputed: [[anc, [ld], [m]]]].
+ * Returns [panel_ancestries: [anc], extras: [[anc, hm3, keep]], precomputed: [[anc, [ld], [m]]]].
  */
 def ldscInputs(List ancestries, Map refs, List chrs) {
-    def panels = [], precomputed = []
+    def panel_ancestries = [], extras = [], precomputed = []
     ancestries.each { anc ->
         def pre = findRef(refs, 'ldsc_ref_ld', anc)
         if (pre) {
@@ -155,13 +172,11 @@ def ldscInputs(List ancestries, Map refs, List chrs) {
             def m = paths.collect { file(it.replaceAll(/\.ldscore(\.gz|\.parquet)?$/, '.M'), checkIfExists: !it.contains('://')) }
             precomputed << [anc, ld, m]
         } else {
-            def panel = findRef(refs, 'ld_panel', anc)
-            def hm3 = optFile(findRef(refs, 'hm3_snps', anc), 'NO_FILE_HM3')
-            def keep = optFile(findRef(refs, 'ld_panel_keep', anc), 'NO_FILE_KEEP')
-            chrs.each { c -> panels << [anc, c, panel.format, ldFiles(panel.path, panel.format, c), hm3, keep] }
+            panel_ancestries << anc
+            extras << [anc, optFile(findRef(refs, 'hm3_snps', anc), 'NO_FILE_HM3'), optFile(findRef(refs, 'ld_panel_keep', anc), 'NO_FILE_KEEP')]
         }
     }
-    return [panels: panels, precomputed: precomputed]
+    return [panel_ancestries: panel_ancestries, extras: extras, precomputed: precomputed]
 }
 
 def hasLdscRef(Map refs, String anc) {
@@ -232,15 +247,37 @@ workflow {
 
     HARMONIZE(sumstats_ch, chain_ch)
 
-    // Each analysis reads HARMONIZE.out.sumstats, filtered to the rows the plan runs it for.
+    // Which rows run what (plan), and which ancestries need the ld_panel genotypes.
+    def clump_runs = runsFor(plan, 'clump')
     def ldsc_h2_runs = runsFor(plan, 'ldsc_h2')
     def rg_jobs = runsFor(plan, 'ldsc_rg') ? rgJobs(rows, refs, toList(params.ldsc_rg_focal ?: '')) : []
     def ldsc_rows = ldsc_h2_runs + (rg_jobs.collect { it[2] }.flatten() as Set)
+    def ldsc_in = ldscInputs(rows.findAll { it.analysis in ldsc_rows }*.ancestry.unique(), refs, chrs)
+    def panel_ancestries = rows.findAll { it.analysis in clump_runs }*.ancestry + ldsc_in.panel_ancestries
+    def panel_specs = panelSpecs(panel_ancestries, refs, chrs)
+
+    // ld_panel per (ancestry, chromosome): [anc, chr, fmt, [files]]; hg19 panels get a lifted .bim, nothing else copied
+    LIFTOVER_PANEL(Channel.fromList(panel_specs.findAll { it[4] }.collect { [it[4], it[3][1]] }.unique { it[0] }), chain_ch)
+    panel_split = Channel.fromList(panel_specs).branch { lift: it[4] != null; plain: true }
+    panels = panel_split.plain.map { a, c, fmt, files, k -> [a, c, fmt, files] }
+        .mix(panel_split.lift.map { a, c, fmt, files, k -> [k, a, c, fmt, files] }
+            .combine(LIFTOVER_PANEL.out.bim, by: 0)
+            .map { k, a, c, fmt, files, bim -> [a, c, fmt, [files[0], bim, files[2]]] })
+
+    // Each analysis reads HARMONIZE.out.sumstats, filtered to the rows the plan runs it for.
+    if (clump_runs) {
+        clump_ld = Channel.fromList(rows.findAll { it.analysis in clump_runs }.collect { [it.ancestry, it.analysis] })
+            .combine(panels, by: 0)
+            .map { a, analysis, c, fmt, files -> [analysis, c, fmt, files] }
+        CLUMP(HARMONIZE.out.sumstats.filter { m, f -> m.analysis in clump_runs }, clump_ld)
+    }
+
     if (ldsc_rows) {
-        def ldsc_in = ldscInputs(rows.findAll { it.analysis in ldsc_rows }*.ancestry.unique(), refs, chrs)
+        ldsc_panels = panels.filter { it[0] in ldsc_in.panel_ancestries }
+            .combine(Channel.fromList(ldsc_in.extras), by: 0)
         LDSC(
             HARMONIZE.out.sumstats.filter { m, f -> m.analysis in ldsc_rows },
-            Channel.fromList(ldsc_in.panels),
+            ldsc_panels,
             Channel.fromList(ldsc_in.precomputed),
             ldsc_h2_runs as List,
             Channel.fromList(rg_jobs))

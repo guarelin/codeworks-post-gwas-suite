@@ -1,0 +1,35 @@
+nextflow_process {
+    name "LIFTOVER_PANEL lifts a .bim in place of the genotypes"
+    script "../../modules/liftover_panel/main.nf"
+    process "LIFTOVER_PANEL"
+
+    test("core: toy hg19 .bim through the toy chain keeps every row, in order") {
+        tag "core"
+        when {
+            params {
+                outdir = "$outputDir"
+                liftover_min_mapped_fraction = 0.5
+            }
+            process {
+                """
+                input[0] = Channel.of(['toy', file("${baseDir}/tests/data/toy_panel_hg19.bim")])
+                input[1] = file("${baseDir}/tests/data/toy_hg19ToHg38.chain")
+                """
+            }
+        }
+        then {
+            assert process.success
+            def bim = path(process.out.bim[0][1]).readLines()*.split('\t')
+            assert bim.size() == 7                                     // same rows as the .bed
+            assert bim[0][3] == '15500100' && bim[1][3] == '15500500' && bim[2][3] == '15500705'
+            // v4 and v5 sit on the minus-strand chain, so lifted they run backwards; the later one (v5) is kept,
+            // complemented, and v4 becomes an unusable placeholder at the previous kept position
+            assert bim[3][1] == 'liftover_dropped_3' && bim[3][4] == 'N' && bim[3][5] == '.' && bim[3][3] == '15500705'
+            assert bim[4][1] == 'v5' && bim[4][3] == '20818268' && bim[4][4] == 'T' && bim[4][5] == 'C'
+            assert bim[5][1] == 'liftover_dropped_5' && bim[6][1] == 'liftover_dropped_6'
+            assert bim.collect { it[2] }.toSet() == ['0'] as Set     // cM cleared
+            def r = new groovy.json.JsonSlurper().parse(path(process.out.report[0]).toFile())
+            assert r.input == 7 && r.unmapped == 2 && r.dropped_out_of_order == 1 && r.minus_strand_complemented == 1 && r.kept == 4
+        }
+    }
+}

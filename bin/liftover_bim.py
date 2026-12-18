@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""
+Lift a PLINK .bim to another build without touching the genotypes: writes a new .bim with the SAME number of rows,
+in the SAME order, to be staged next to the original .bed/.fam.
+
+Each variant goes through liftOver as BED6 [P-1, P) with its row number (same method as liftover_sumstats.py).
+A variant is kept when it maps to the same primary chromosome and its new position keeps the chromosome sorted:
+per chromosome, the longest non-decreasing run of new positions is kept (in file order). Alleles are complemented
+when the variant lands on the minus strand (the .bed codes genotypes by allele column, so this is safe).
+
+Every other variant stays in its row (the .bed still has it) but is made unusable: ID liftover_dropped_<row>,
+alleles N / . (never match A/C/G/T sumstats; dropped by plink2 --snps-only just-acgt), and the position of the
+previous kept variant so the file stays sorted. cM is set to 0 (not valid after liftover).
+"""
+import argparse
+import bisect
+import json
+import os
+import subprocess
+import tempfile
+
+import numpy as np
+import pandas as pd
+
+from sumstats_utils import PRIMARY_CHROMS, complement, normalize_chrom
+
+BIM_COLS = ['chr', 'id', 'cm', 'pos', 'a1', 'a2']
+
+
+def longest_nondecreasing(values):
+    """Indices (into values) of one longest non-decreasing subsequence, in order. O(n log n)."""
+    tails, tails_idx, prev = [], [], [-1] * len(values)
+    for i, v in enumerate(values):
+        k = bisect.bisect_right(tails, v)
+        if k == len(tails):
+            tails.append(v)
+            tails_idx.append(i)
+        else:
+            tails[k] = v
+            tails_idx[k] = i
+        prev[i] = tails_idx[k - 1] if k > 0 else -1
+    out, i = [], tails_idx[-1] if tails_idx else -1
+    while i != -1:
+        out.append(i)
+        i = prev[i]
+    return out[::-1]
+
+
+def apply_bim_liftover(bim, lifted):
+    """bim (BIM_COLS, original order) + liftOver BED6 output (name = row number) -> (new bim, counts)."""
+    bim = bim.reset_index(drop=True).copy()
+    counts = {'input': int(len(bim))}
+    bim['chr_n'] = normalize_chrom(bim['chr'])
+    lifted = lifted.copy()
+    lifted.index = lifted['name'].astype(int)
+    new_chr = normalize_chrom(lifted['chrom']).reindex(bim.index)
+    new_pos = (lifted['start'].astype('int64') + 1).reindex(bim.index)
+    strand = lifted['strand'].reindex(bim.index)
+
+    mapped = new_chr.notna()
+    counts['unmapped'] = int((~mapped).sum())
+    same = mapped & (new_chr == bim['chr_n']) & new_chr.isin(PRIMARY_CHROMS)
+    counts['chromosome_changed_or_non_primary'] = int((mapped & ~same).sum())
+
+    keep = pd.Series(False, index=bim.index)
+    for c, idx in bim.index[same].to_series().groupby(bim.loc[same, 'chr_n']):
+        rows = idx.to_numpy()
+        kept = longest_nondecreasing(new_pos[rows].tolist())
+        keep[rows[kept]] = True
+    counts['dropped_out_of_order'] = int((same & ~keep).sum())
+
+    minus = keep & (strand == '-')
+    counts['minus_strand_complemented'] = int(minus.sum())
+    out = bim.copy()
+    out.loc[keep, 'pos'] = new_pos[keep].astype('int64')
+    out.loc[minus, 'a1'] = complement(out.loc[minus, 'a1'])
+    out.loc[minus, 'a2'] = complement(out.loc[minus, 'a2'])
+
+    drop = ~keep
+    out.loc[drop, 'id'] = ['liftover_dropped_%d' % i for i in out.index[drop]]
+    out.loc[drop, 'a1'] = 'N'
+    out.loc[drop, 'a2'] = '.'
+    # dropped rows take the previous kept position on their chromosome (1 before the first one)
+    pos = out['pos'].where(keep)
+    out['pos'] = pos.groupby(out['chr_n']).ffill().fillna(1).astype('int64')
+    out['cm'] = 0
+    counts['kept'] = int(keep.sum())
+    return out[BIM_COLS], counts
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--bim', required=True)
+    p.add_argument('--chain', required=True)
+    p.add_argument('--liftover', default='liftOver')
+    p.add_argument('--out', required=True, help='output .bim (same basename as the input, in another directory)')
+    p.add_argument('--report', required=True)
+    p.add_argument('--min-kept-fraction', type=float, default=0.9)
+    a = p.parse_args()
+    bim = pd.read_csv(a.bim, sep=r'\s+', header=None, names=BIM_COLS, dtype={'chr': str, 'id': str, 'a1': str, 'a2': str})
+    with tempfile.TemporaryDirectory(dir='.') as wd:
+        bed, out_bed, unmapped = (os.path.join(wd, x) for x in ('in.bed', 'out.bed', 'unmapped.bed'))
+        pd.DataFrame({'c': 'chr' + normalize_chrom(bim['chr']), 's': bim['pos'].astype('int64') - 1,
+                      'e': bim['pos'].astype('int64'), 'n': np.arange(len(bim)), 'sc': 0, 'st': '+'}
+                     ).to_csv(bed, sep='\t', header=False, index=False)
+        subprocess.run([a.liftover, bed, a.chain, out_bed, unmapped], check=True)
+        lifted = (pd.read_csv(out_bed, sep='\t', header=None, names=['chrom', 'start', 'end', 'name', 'score', 'strand'],
+                              dtype={'chrom': str}) if os.path.getsize(out_bed) else
+                  pd.DataFrame(columns=['chrom', 'start', 'end', 'name', 'score', 'strand']))
+    out, counts = apply_bim_liftover(bim, lifted)
+    counts['bim'] = os.path.basename(a.bim)
+    out.to_csv(a.out, sep='\t', header=False, index=False)
+    json.dump(counts, open(a.report, 'w'), indent=2)
+    print(json.dumps(counts))
+    if counts['kept'] / max(counts['input'], 1) < a.min_kept_fraction:
+        raise SystemExit('%s: only %d of %d variants kept after liftover; is the panel build right?'
+                         % (a.bim, counts['kept'], counts['input']))
+
+
+if __name__ == '__main__':
+    main()

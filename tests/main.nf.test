@@ -2,7 +2,7 @@ nextflow_pipeline {
     name "post-gwas-suite end to end"
     script "../main.nf"
 
-    test("core: harmonize, liftover with the toy chain, run plan, LDSC h2 and rg on simulated traits") {
+    test("core: harmonize, liftover with the toy chain, run plan, LDSC h2 and rg on simulated traits, clumping") {
         tag "core"
         when { params { outdir = "$outputDir" } }
         then {
@@ -63,6 +63,14 @@ nextflow_pipeline {
             assert rg_se > 0 && rg_se < 0.5 : "rg SE ${rg_se}"
             assert Math.abs(rg[0].gcov_int as double) < 0.2 : "gcov_int ${rg[0].gcov_int}"
 
+            // CLUMP: planted signals on the test chromosomes (Lead_SNP is chrN:pos:ref:alt; ANALYSIS is the last column)
+            def loci = path("$outputDir/clump/summary/all_loci.csv").readLines().drop(1)
+            def found = loci.collect { [it.tokenize(',')[-1], it.tokenize(':')[0]] }.toSet()
+            assert ['EUR_qt1', 'chr19'] in found : "loci found: ${found}"
+            assert ['AFR_bt2', 'chr22'] in found : "loci found: ${found}"
+            assert file("$outputDir/clump/summary/all_loci.gwas_catalog_overlap.csv").exists()
+            assert file("$outputDir/clump/summary/all_analysis_chr_min_pvals.csv").exists()
+
             def manifest = new groovy.json.JsonSlurper().parse(file("$outputDir/manifest.json"))
             assert manifest.io_standard == 'v0'
             assert manifest.outputs.find { it.path == 'harmonize/EUR_qt1.harmonized.tsv.gz' }?.format == 'gwas-ssf'
@@ -75,10 +83,14 @@ nextflow_pipeline {
         when { params { outdir = "$outputDir" } }
         then {
             assert workflow.success
-            // HARMONIZE: 4x TO_GWAS_SSF, 1x LIFTOVER_SUMSTATS, 4x QC_SUMSTATS; WRITE_RUN_PLAN;
+            // HARMONIZE: 5x TO_GWAS_SSF, 1x LIFTOVER_SUMSTATS, 5x QC_SUMSTATS; WRITE_RUN_PLAN;
             // LDSC: 2x LDSC_PANEL_PLINK + 2x LDSC_COMPUTE_LD (one ancestry x 2 chromosomes), 1x LDSC_MERGE_REF,
             //       2x LDSC_PREP_SUMSTATS, 2x LDSC_H2, 1x LDSC_H2_SUMMARY, 1x LDSC_RG, 1x LDSC_RG_SUMMARY
-            assert workflow.trace.tasks().size() == 22
+            // CLUMP (2 analyses x 2 chromosomes; the stub reports MIN_P 0, so every chromosome is clumped):
+            //       4x MAKE_CLUMP_CHR_INPUT, 4x CALL_PLINK_CLUMP, 4x COMPUTE_LD_FOR_CLUMP_SNPS, 1x MAKE_MIN_P_TABLE,
+            //       2x MERGE_CLUMP_RESULTS, 1x COMPILE_RESULTS, 2x PLOT_LOCI, 2x PLOT_CLUMPS,
+            //       1x SPLIT_GWAS_CATALOG_ROWS, 1x LOOKUP_CLUMPS_IN_CATALOG (catalog file given, no download)
+            assert workflow.trace.tasks().size() == 46
         }
     }
 }
