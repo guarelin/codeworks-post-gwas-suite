@@ -4,7 +4,7 @@
 FROM mambaorg/micromamba:1.5.10
 
 ARG POLYFUN_COMMIT=6b13348836dfde843089a659e92e929c42bfb8f3
-LABEL org.opencontainers.image.source="https://github.com/PMBB-Informatics-and-Genomics/post-gwas-suite" \
+LABEL org.opencontainers.image.source="https://github.com/guarelin/codeworks-post-gwas-suite" \
       org.pmbb.polyfun.commit="${POLYFUN_COMMIT}"
 
 COPY --chown=$MAMBA_USER:$MAMBA_USER environment.yml /tmp/environment.yml

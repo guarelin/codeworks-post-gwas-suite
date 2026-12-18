@@ -3,7 +3,7 @@
 #   docker build -t guarelin/post-gwas-suite:<version> docker/
 FROM mambaorg/micromamba:1.5.10
 
-LABEL org.opencontainers.image.source="https://github.com/PMBB-Informatics-and-Genomics/post-gwas-suite"
+LABEL org.opencontainers.image.source="https://github.com/guarelin/codeworks-post-gwas-suite"
 
 COPY --chown=$MAMBA_USER:$MAMBA_USER environment.yml /tmp/environment.yml
 RUN micromamba install -y -n base -f /tmp/environment.yml && micromamba clean -afy
