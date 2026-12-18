@@ -1,0 +1,246 @@
+#!/usr/bin/env nextflow
+/*
+ * post-gwas-suite
+ *
+ * Takes a sheet of GWAS summary statistics and a sheet of reference files and runs whichever
+ * post-GWAS analyses are switched on (--analyses). Every analysis starts from HARMONIZE output:
+ * GWAS-SSF on hg38. An analysis whose references are missing, or that isn't implemented yet,
+ * is skipped with a reason in run_plan.tsv instead of failing the run. See CLAUDE.md and README.md.
+ */
+
+nextflow.enable.dsl = 2
+
+include { validateParameters } from 'plugin/nf-schema'
+include { HARMONIZE }          from './subworkflows/harmonize'
+include { WRITE_RUN_PLAN }     from './modules/write_run_plan'
+include { LDSC_HERITABILITY }  from './subworkflows/ldsc_heritability'
+
+/*
+ * Analyses: the references each one needs (resource names in the reference sheet, matched to the
+ * sumstats' ancestry, or 'ALL'), and whether it is implemented in this version. `needs` is a list of
+ * resources that must all be present, or a list of such lists, any one of which is enough.
+ * per = 'sumstats' runs once per sumstats row; 'group' needs two or more rows.
+ */
+def analysesSpec() { return [
+    harmonize        : [needs: [],                                           per: 'sumstats', implemented: true ],
+    qc_plots         : [needs: [],                                           per: 'sumstats', implemented: false],
+    clump            : [needs: ['ld_panel'],                                 per: 'sumstats', implemented: false],
+    known_loci       : [needs: ['known_loci'],                               per: 'sumstats', implemented: false],
+    ldsc_h2          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'sumstats', implemented: true ],
+    ldsc_partitioned : [needs: ['ldsc_baseline', 'ldsc_w_ld', 'ldsc_frq'],   per: 'sumstats', implemented: false],
+    ldsc_rg          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'group',    implemented: false],
+    popcorn          : [needs: ['popcorn_scores'],                           per: 'group',    implemented: false],
+    meta             : [needs: [],                                           per: 'group',    implemented: false],
+    magma            : [needs: ['magma_gene_loc', 'magma_bfile'],            per: 'sumstats', implemented: false],
+    smr              : [needs: ['smr_bld', 'smr_besd'],                      per: 'sumstats', implemented: false],
+    prs_pt           : [needs: ['ld_panel'],                                 per: 'sumstats', implemented: false],
+    prs_cs           : [needs: ['prscs_ld'],                                 per: 'sumstats', implemented: false],
+    ldpred2          : [needs: ['ldpred2_ld'],                               per: 'sumstats', implemented: false],
+    score_eval       : [needs: ['target_genotypes', 'target_phenotypes'],    per: 'sumstats', implemented: false],
+] }
+
+def formats() { return ['gwas-ssf', 'saige', 'jck_cox', 'wtcoxg'] }
+def builds()  { return ['19': '19', '37': '19', 'hg19': '19', 'grch37': '19', '38': '38', 'hg38': '38', 'grch38': '38'] }
+
+def readCsv(String path, String what) {
+    def lines = file(path, checkIfExists: !path.contains('://')).readLines().findAll { it.trim() && !it.startsWith('#') }
+    if (lines.size() < 2) error "${what} ${path} has no rows"
+    def header = lines[0].split(',', -1)*.trim()
+    return lines.drop(1).withIndex().collect { line, i ->
+        def v = line.replace('${launchDir}', "${workflow.launchDir}").replace('${projectDir}', "${projectDir}").split(',', -1)*.trim()
+        if (v.size() != header.size()) error "${what} line ${i + 2}: ${v.size()} fields, header has ${header.size()}"
+        [header, v].transpose().collectEntries() + [_line: i + 2]
+    }
+}
+
+/*
+ * Sumstats sheet: analysis,sumstats,format,build  (required)
+ *                 n,n_cases,n_controls,trait_type,ancestry,pop_prev,analyses  (optional)
+ * analyses (semicolon-separated) limits which of the requested analyses use this row; empty = all.
+ */
+def readSumstatsSheet(String path, List formats, Map builds) {
+    def rows = readCsv(path, 'sumstats_sheet')
+    def missing = ['analysis', 'sumstats', 'format', 'build'].findAll { !(it in rows[0].keySet()) }
+    if (missing) error "sumstats_sheet ${path} is missing columns ${missing}"
+    rows = rows.collect { r ->
+        def where = "sumstats_sheet line ${r._line}"
+        if (!(r.analysis ==~ /[A-Za-z0-9_.-]+/)) error "${where}: analysis '${r.analysis}' may only hold letters, digits, '_', '.', '-'"
+        if (!(r.format in formats)) error "${where}: format '${r.format}' must be one of ${formats}"
+        def build = builds[r.build.toLowerCase()]
+        if (!build) error "${where}: build '${r.build}' must be one of ${builds.keySet()}"
+        def trait = r.trait_type ?: 'quantitative'
+        if (!(trait in ['quantitative', 'binary', 'survival'])) error "${where}: trait_type must be quantitative, binary or survival"
+        [analysis: r.analysis, sumstats: r.sumstats, format: r.format, build: build,
+         n: r.n ?: null, n_cases: r.n_cases ?: null, n_controls: r.n_controls ?: null,
+         trait_type: trait, ancestry: (r.ancestry ?: 'EUR').toUpperCase(), pop_prev: r.pop_prev ?: null,
+         analyses: r.analyses ? r.analyses.split(';')*.trim().findAll { it } : []]
+    }
+    def dups = rows*.analysis.countBy { it }.findAll { it.value > 1 }.keySet()
+    if (dups) error "sumstats_sheet: duplicate analysis names ${dups}"
+    return rows
+}
+
+/*
+ * Reference sheet: resource,path,build  (+ optional ancestry, default ALL; format, for PLINK filesets:
+ * bfile (default) or pfile). Returns [resource: [ancestry: [path:, format:]]].
+ * Build-specific resources must be hg38 (or NA if build-free).
+ */
+def readReferenceSheet(String path, Map builds) {
+    if (!path) return [:]
+    def refs = [:]
+    readCsv(path, 'reference_sheet').each { r ->
+        def b = r.build?.toLowerCase()
+        if (b && b != 'na' && builds[b] != '38')
+            error "reference_sheet line ${r._line}: ${r.resource} is build ${r.build}; the suite works on hg38 only (lift or rebuild it)"
+        def fmt = (r.format ?: 'bfile').replaceAll('^-+', '')
+        if (!(fmt in ['bfile', 'pfile'])) error "reference_sheet line ${r._line}: format must be bfile or pfile, not '${r.format}'"
+        refs.get(r.resource, [:])[(r.ancestry ?: 'ALL').toUpperCase()] = [path: r.path, format: fmt]
+    }
+    return refs
+}
+
+def findRef(Map refs, String resource, String ancestry) {
+    def m = refs[resource] ?: [:]
+    return m[ancestry] ?: m['ALL']
+}
+
+// One row per requested (analysis, sumstats): [analysis, sumstats, status, note]
+def planAnalyses(List requested, List rows, Map refs, Map analyses) {
+    def plan = []
+    requested.each { a ->
+        def spec = analyses[a]
+        if (!spec) error "--analyses: unknown analysis '${a}'. Known: ${analyses.keySet().join(', ')}"
+        def wanted = { r -> a == 'harmonize' || !r.analyses || a in r.analyses }
+        def members = rows.findAll { wanted(it) }
+        def targets = spec.per == 'group' ? [[analysis: members*.analysis.join('+'), ancestry: null, group: members]] : rows
+        targets.each { r ->
+            def alts = (spec.needs && spec.needs[0] instanceof List) ? spec.needs : [spec.needs]
+            def gaps = alts.collect { alt -> alt.findAll { res -> r.ancestry ? !findRef(refs, res, r.ancestry) : !refs[res] } }
+            def missing = gaps.any { it.isEmpty() } ? [] : alts.collect { it.join('+') }
+            def status = 'run', note = ''
+            if (spec.per != 'group' && !wanted(r)) { status = 'skipped'; note = 'not in this sumstats row\'s analyses column' }
+            else if (!spec.implemented) { status = 'skipped'; note = 'not implemented in this version' }
+            else if (missing) { status = 'skipped'; note = "missing references: ${missing.join(' or ')}" + (r.ancestry ? " (ancestry ${r.ancestry})" : '') }
+            else if (spec.per == 'group' && r.group.size() < 2) { status = 'skipped'; note = 'needs two or more sumstats' }
+            plan << [a, r.analysis, status, note]
+        }
+    }
+    return plan
+}
+
+// The files of one PLINK fileset for a chromosome; {chr} in the prefix is replaced (23 -> X).
+def ldFiles(String prefix, String format, String chr) {
+    def p = prefix.replace('{chr}', chr == '23' ? 'X' : chr)
+    def exts = format == 'bfile' ? ['.bed', '.bim', '.fam'] : ['.pgen', '.pvar', '.psam']
+    return exts.collect { ext -> file(p + ext, checkIfExists: !p.contains('://')) }
+}
+
+def optFile(Map ref, String placeholder) {
+    return ref ? file(ref.path, checkIfExists: !ref.path.contains('://')) : file("${projectDir}/assets/${placeholder}")
+}
+
+/*
+ * LD score inputs per ancestry for the rows that run `analysis`: precomputed (ldsc_ref_ld, a path to the
+ * .l2.ldscore.(parquet|gz) files, with {chr} if split by chromosome; M files sit next to them) wins over
+ * computing from ld_panel (+ optional hm3_snps BED and ld_panel_keep sample list).
+ * Returns [panels: [[anc, chr, fmt, files, hm3, keep]], precomputed: [[anc, [ld], [m]]]].
+ */
+def ldscInputs(String analysis, List plan, List rows, Map refs, List chrs) {
+    def runs = plan.findAll { it[0] == analysis && it[2] == 'run' }*.get(1) as Set
+    def ancestries = rows.findAll { it.analysis in runs }*.ancestry.unique()
+    def panels = [], precomputed = []
+    ancestries.each { anc ->
+        def pre = findRef(refs, 'ldsc_ref_ld', anc)
+        if (pre) {
+            def paths = pre.path.contains('{chr}') ? chrs.collect { c -> pre.path.replace('{chr}', c) } : [pre.path]
+            def ld = paths.collect { file(it, checkIfExists: !it.contains('://')) }
+            def m = paths.collect { file(it.replaceAll(/\.ldscore(\.gz|\.parquet)?$/, '.M'), checkIfExists: !it.contains('://')) }
+            precomputed << [anc, ld, m]
+        } else {
+            def panel = findRef(refs, 'ld_panel', anc)
+            def hm3 = optFile(findRef(refs, 'hm3_snps', anc), 'NO_FILE_HM3')
+            def keep = optFile(findRef(refs, 'ld_panel_keep', anc), 'NO_FILE_KEEP')
+            chrs.each { c -> panels << [anc, c, panel.format, ldFiles(panel.path, panel.format, c), hm3, keep] }
+        }
+    }
+    return [panels: panels, precomputed: precomputed]
+}
+
+def runsFor(List plan, String analysis) {
+    return plan.findAll { it[0] == analysis && it[2] == 'run' }*.get(1) as Set
+}
+
+def toList(x) {
+    return (x instanceof Collection ? x : x.toString().split(',')).collect { it.toString().trim() }.findAll { it }
+}
+
+workflow {
+    validateParameters()
+
+    log.info """\
+        post-gwas-suite ${workflow.manifest.version}
+        ==================================================
+        sumstats_sheet  : ${params.sumstats_sheet}
+        reference_sheet : ${params.reference_sheet ?: 'none'}
+        analyses        : ${params.analyses}
+        target build    : hg38
+        outdir          : ${params.outdir}
+        """.stripIndent()
+
+    def rows = readSumstatsSheet(params.sumstats_sheet.toString(), formats(), builds())
+    def refs = readReferenceSheet(params.reference_sheet ? params.reference_sheet.toString() : null, builds())
+    def requested = (['harmonize'] + toList(params.analyses)).unique()
+    def plan = planAnalyses(requested, rows, refs, analysesSpec())
+    def chrs = toList(params.chromosome_list)
+    plan.findAll { it[2] == 'skipped' }.each { log.warn "skipping ${it[0]} for ${it[1]}: ${it[3]}" }
+    WRITE_RUN_PLAN(plan)
+
+    sumstats_ch = Channel.fromList(rows.collect { r ->
+        [r.subMap(['analysis', 'format', 'build', 'n', 'n_cases', 'n_controls', 'trait_type', 'ancestry', 'pop_prev']),
+         file(r.sumstats, checkIfExists: !r.sumstats.contains('://'))]
+    })
+    chain_ch = Channel.value(file(params.chain_hg19_to_hg38, checkIfExists: !params.chain_hg19_to_hg38.toString().contains('://')))
+
+    HARMONIZE(sumstats_ch, chain_ch)
+
+    // Each analysis reads HARMONIZE.out.sumstats, filtered to the rows the plan runs it for.
+    def ldsc_h2_runs = runsFor(plan, 'ldsc_h2')
+    if (ldsc_h2_runs) {
+        def ldsc_in = ldscInputs('ldsc_h2', plan, rows, refs, chrs)
+        LDSC_HERITABILITY(
+            HARMONIZE.out.sumstats.filter { m, f -> m.analysis in ldsc_h2_runs },
+            Channel.fromList(ldsc_in.panels),
+            Channel.fromList(ldsc_in.precomputed))
+    }
+}
+
+// manifest.json per the I/O standard v0 (pmbb-geno-pheno-toolkit standards/v0/manifest.schema.json)
+def writeRunManifest() {
+    def outdir = file(params.outdir)
+    def formatOf = { String rel ->
+        def name = rel.tokenize('/').last().toLowerCase()
+        if (name.endsWith('.harmonized.tsv.gz')) return 'gwas-ssf'
+        def ext = name.endsWith('.gz') ? name.tokenize('.')[-2] : name.tokenize('.').last()
+        ['tsv', 'csv', 'json', 'png', 'html'].contains(ext) ? ext : 'other'
+    }
+    def skip = ['manifest.json', 'pipeline_report.html', 'pipeline_timeline.html'] as Set
+    def outputs = []
+    outdir.eachFileRecurse(groovy.io.FileType.FILES) { f ->
+        def rel = outdir.relativize(f).toString()
+        if (!skip.contains(rel)) outputs << [path: rel, format: formatOf(rel)]
+    }
+    outputs.sort { it.path }
+    def manifest = [
+        pipeline   : workflow.manifest.name,
+        version    : workflow.manifest.version,
+        io_standard: 'v0',
+        started    : workflow.start.toString(),
+        params     : new TreeMap(params.findAll { k, v -> !(k instanceof String && k.contains('-')) && !(k in ['help', 'helpFull', 'showHidden']) }),
+        outputs    : outputs,
+    ]
+    outdir.resolve('manifest.json').text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(manifest)) + '\n'
+}
+
+workflow.onComplete {
+    if (workflow.success && !workflow.stubRun) writeRunManifest()
+}

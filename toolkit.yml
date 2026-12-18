@@ -1,0 +1,6 @@
+display_name: Post-GWAS Suite
+category: post-gwas     # phenotyping | association | meta-analysis | prs | annotation | heritability | post-gwas
+description: Harmonises GWAS summary statistics to GWAS-SSF on hg38 and runs post-GWAS analyses (LDSC, MAGMA, SMR, Popcorn, meta-analysis, PRS) from one sheet.
+image: guarelin/post-gwas-suite
+platforms_tested: []
+io_standard: v0

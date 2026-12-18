@@ -1,0 +1,15 @@
+# LDSC image: the PMBB polyfun fork's ldsc.py / compute_ldscores.py need Python 3.8 (pinned upstream).
+# The bin/ldsc_*.py helpers run here too, so keep them Python 3.8 compatible. Keep in sync with smoke.sh.
+name: base
+channels: [conda-forge, bioconda]
+dependencies:
+  - python=3.8
+  - numpy=1.24
+  - pandas=2.0
+  - scipy=1.10
+  - pyarrow=14
+  - bitarray=2.8
+  - tqdm
+  - scikit-learn=1.3
+  - plink2=2.0.0b1.post4   # same pin as pmbb-nf-toolkit-plink2-clump
+  - procps-ng

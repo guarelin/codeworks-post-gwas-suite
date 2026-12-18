@@ -1,0 +1,5 @@
+analysis,sumstats,format,build,n,trait_type,ancestry,analyses
+EUR_qt1,https://github.com/PMBB-Informatics-and-Genomics/pmbb-nf-toolkit-test-data/releases/download/core-sim-sumstats-panel-v1/core_sim_sumstats_panel.EUR.qt1.tsv.gz,gwas-ssf,38,,quantitative,EUR,harmonize
+toy_cox_hg19,${projectDir}/tests/data/toy_jck_cox_hg19.txt,jck_cox,19,4000,survival,EUR,harmonize
+sim_trait1,${projectDir}/tests/data/sim_ldsc.trait1.tsv.gz,gwas-ssf,38,,quantitative,EUR,ldsc_h2;ldsc_rg;popcorn
+sim_trait2,${projectDir}/tests/data/sim_ldsc.trait2.tsv.gz,gwas-ssf,38,,quantitative,EUR,ldsc_h2;ldsc_rg;popcorn

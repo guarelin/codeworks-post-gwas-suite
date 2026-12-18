@@ -1,0 +1,74 @@
+nextflow_pipeline {
+    name "post-gwas-suite end to end"
+    script "../main.nf"
+
+    test("core: harmonize, liftover with the toy chain, run plan and LDSC h2 on simulated traits") {
+        tag "core"
+        when { params { outdir = "$outputDir" } }
+        then {
+            assert workflow.success
+
+            // Toy chain (tests/data/toy_hg19ToHg38.chain), 1-based:
+            //   chain 1, + strand: hg19 16000001-16000500 -> -500000; 16000501-16001000 -> -499995 (5 bp insertion)
+            //   chain 2, - strand: hg19 17000001-17000400 -> 37818469 - P, alleles complemented
+            // 16000500 is the last base before the insertion: the old [P, P+1) method gave 15500505.
+            def rows = path("$outputDir/harmonize/toy_cox_hg19.harmonized.tsv.gz").linesGzip
+            def header = rows[0].split('\t') as List
+            def recs = rows.drop(1).collect { [header, it.split('\t') as List].transpose().collectEntries() }
+            assert recs.collect { [it.chromosome, it.base_pair_location, it.effect_allele, it.other_allele] } == [
+                ['22', '15500100', 'G', 'A'],
+                ['22', '15500500', 'T', 'C'],
+                ['22', '15500705', 'A', 'G'],
+                ['22', '20818368', 'G', 'T'],
+            ]
+            assert recs*.variant_id == ['22:15500100:A:G', '22:15500500:C:T', '22:15500705:G:A', '22:20818368:T:G']
+            assert recs*.n.toSet() == ['4000'] as Set
+
+            def lo = new groovy.json.JsonSlurper().parse(file("$outputDir/harmonize/liftover/toy_cox_hg19.liftover.json"))
+            assert lo.input == 6 && lo.unmapped == 2 && lo.minus_strand_complemented == 1 && lo.output == 4
+
+            // the hg38 file is not lifted
+            assert !file("$outputDir/harmonize/liftover/EUR_qt1.liftover.json").exists()
+            assert file("$outputDir/harmonize/EUR_qt1.harmonized.tsv.gz").exists()
+
+            def plan = path("$outputDir/run_plan.tsv").readLines().drop(1)*.split('\t')
+            assert plan.find { it[0] == 'harmonize' && it[1] == 'EUR_qt1' }[2] == 'run'
+            assert plan.find { it[0] == 'ldsc_h2' && it[1] == 'toy_cox_hg19' }[2] == 'skipped'   // analyses column
+            assert plan.findAll { it[0] == 'ldsc_h2' && it[2] == 'run' }.collect { it[1] }.toSet() == ['sim_trait1', 'sim_trait2'] as Set
+            assert plan.find { it[0] == 'popcorn' }[1] == 'sim_trait1+sim_trait2'
+
+            // LDSC h2 on the simulated traits (truth: h2 0.3 and 0.2). Loose bounds: 2 chromosomes of a 500-sample panel.
+            def h2rows = path("$outputDir/ldsc/ldsc_h2_results.tsv").readLines()
+            def h2hdr = h2rows[0].split('\t') as List
+            def h2 = h2rows.drop(1).collectEntries { l -> def r = [h2hdr, l.split('\t') as List].transpose().collectEntries(); [r.analysis, r] }
+            assert h2.keySet() == ['sim_trait1', 'sim_trait2'] as Set
+            def truth = new groovy.json.JsonSlurper().parse(file("${baseDir}/tests/data/sim_ldsc.truth.json"))
+            h2.each { a, r ->
+                def est = r.h2_obs as double, se = r.h2_obs_se as double, icpt = r.intercept as double
+                def true_h2 = truth.h2[a == 'sim_trait1' ? 0 : 1] as double
+                assert Math.abs(est - true_h2) < 3 * se : "${a}: h2 ${est} (SE ${se}), truth ${true_h2}"
+                assert se > 0 && se < 0.3 : "${a}: h2 SE ${se}"
+                assert icpt > 0.7 && icpt < 1.5 : "${a}: intercept ${icpt}"
+                assert r.scale_note == 'observed'
+            }
+            assert (h2.sim_trait1.h2_obs as double) > (h2.sim_trait2.h2_obs as double) - 0.1
+
+            def manifest = new groovy.json.JsonSlurper().parse(file("$outputDir/manifest.json"))
+            assert manifest.io_standard == 'v0'
+            assert manifest.outputs.find { it.path == 'harmonize/EUR_qt1.harmonized.tsv.gz' }?.format == 'gwas-ssf'
+        }
+    }
+
+    test("core: stub run wires every process") {
+        tag "core"
+        options "-stub-run"
+        when { params { outdir = "$outputDir" } }
+        then {
+            assert workflow.success
+            // HARMONIZE: 4x TO_GWAS_SSF, 1x LIFTOVER_SUMSTATS, 4x QC_SUMSTATS; WRITE_RUN_PLAN;
+            // LDSC: 2x LDSC_PANEL_PLINK + 2x LDSC_COMPUTE_LD (one ancestry x 2 chromosomes), 1x LDSC_MERGE_REF,
+            //       2x LDSC_PREP_SUMSTATS, 2x LDSC_H2, 1x LDSC_H2_SUMMARY
+            assert workflow.trace.tasks().size() == 20
+        }
+    }
+}
