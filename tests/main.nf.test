@@ -2,7 +2,7 @@ nextflow_pipeline {
     name "post-gwas-suite end to end"
     script "../main.nf"
 
-    test("core: harmonize, liftover with the toy chain, run plan and LDSC h2 on simulated traits") {
+    test("core: harmonize, liftover with the toy chain, run plan, LDSC h2 and rg on simulated traits") {
         tag "core"
         when { params { outdir = "$outputDir" } }
         then {
@@ -53,6 +53,16 @@ nextflow_pipeline {
             }
             assert (h2.sim_trait1.h2_obs as double) > (h2.sim_trait2.h2_obs as double) - 0.1
 
+            // LDSC rg on the simulated pair (truth rg 0.5, no sample overlap so gcov_int ~ 0)
+            def rgrows = path("$outputDir/ldsc/ldsc_rg_results.tsv").readLines()
+            def rghdr = rgrows[0].split('\t') as List
+            def rg = rgrows.drop(1).collect { l -> [rghdr, l.split('\t') as List].transpose().collectEntries() }
+            assert rg.size() == 1 && rg[0].p1 == 'sim_trait1' && rg[0].p2 == 'sim_trait2' && rg[0].ancestry == 'EUR'
+            def rg_est = rg[0].rg as double, rg_se = rg[0].se as double
+            assert Math.abs(rg_est - (truth.rg as double)) < 3 * rg_se : "rg ${rg_est} (SE ${rg_se}), truth ${truth.rg}"
+            assert rg_se > 0 && rg_se < 0.5 : "rg SE ${rg_se}"
+            assert Math.abs(rg[0].gcov_int as double) < 0.2 : "gcov_int ${rg[0].gcov_int}"
+
             def manifest = new groovy.json.JsonSlurper().parse(file("$outputDir/manifest.json"))
             assert manifest.io_standard == 'v0'
             assert manifest.outputs.find { it.path == 'harmonize/EUR_qt1.harmonized.tsv.gz' }?.format == 'gwas-ssf'
@@ -67,8 +77,8 @@ nextflow_pipeline {
             assert workflow.success
             // HARMONIZE: 4x TO_GWAS_SSF, 1x LIFTOVER_SUMSTATS, 4x QC_SUMSTATS; WRITE_RUN_PLAN;
             // LDSC: 2x LDSC_PANEL_PLINK + 2x LDSC_COMPUTE_LD (one ancestry x 2 chromosomes), 1x LDSC_MERGE_REF,
-            //       2x LDSC_PREP_SUMSTATS, 2x LDSC_H2, 1x LDSC_H2_SUMMARY
-            assert workflow.trace.tasks().size() == 20
+            //       2x LDSC_PREP_SUMSTATS, 2x LDSC_H2, 1x LDSC_H2_SUMMARY, 1x LDSC_RG, 1x LDSC_RG_SUMMARY
+            assert workflow.trace.tasks().size() == 22
         }
     }
 }

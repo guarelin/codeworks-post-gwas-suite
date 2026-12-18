@@ -26,7 +26,7 @@
         "analyses": {
           "type": "string",
           "default": "harmonize",
-          "description": "Comma-separated analyses to run. harmonize always runs. Known: harmonize, qc_plots, clump, known_loci, ldsc_h2, ldsc_partitioned, ldsc_rg, popcorn, meta, magma, smr, prs_pt, prs_cs, ldpred2, score_eval. Implemented: harmonize, ldsc_h2; the others are listed as skipped in run_plan.tsv."
+          "description": "Comma-separated analyses to run. harmonize always runs. Known: harmonize, qc_plots, clump, known_loci, ldsc_h2, ldsc_partitioned, ldsc_rg, popcorn, meta, magma, smr, prs_pt, prs_cs, ldpred2, score_eval. Implemented: harmonize, ldsc_h2, ldsc_rg; the others are listed as skipped in run_plan.tsv."
         },
         "chromosome_list": {
           "type": "array",
@@ -116,7 +116,7 @@
     "ldsc_options": {
       "title": "LDSC",
       "type": "object",
-      "description": "SNP-heritability with the PMBB polyfun fork of LDSC.",
+      "description": "SNP-heritability and genetic correlation with the PMBB polyfun fork of LDSC.",
       "properties": {
         "ldsc_panel_maf": {
           "type": "number",
@@ -142,6 +142,10 @@
           "default": 100000,
           "minimum": 1,
           "description": "Fail an analysis when fewer SNPs than this match the LD score reference."
+        },
+        "ldsc_rg_focal": {
+          "type": "string",
+          "description": "Comma-separated focal sumstats (analysis names) for ldsc_rg. Each is correlated with every non-focal trait of the same ancestry (one-vs-one, one-vs-many, few-vs-many). Unset: all pairs within each ancestry."
         }
       }
     }

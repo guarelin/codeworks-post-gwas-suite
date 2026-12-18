@@ -85,3 +85,26 @@ def test_prep_reference_without_alleles_uses_position():
     ref = pd.DataFrame({'CHR': [1], 'SNP': ['rs1'], 'BP': [100]})
     out, c = prep(ss, ref)
     assert out['SNP'].tolist() == ['rs1'] and c['output'] == 1
+
+
+RG_LOG = """Genetic Correlation: 0.4876 (0.1412)
+Z-score: 3.4532
+
+Summary of Genetic Correlation Results
+                  p1                  p2     rg     se      z         p  h2_obs  h2_obs_se  h2_int  h2_int_se  gcov_int  gcov_int_se
+ss/a.ldsc.parquet ss/b.ldsc.parquet 0.4876 0.1412 3.4532 0.000554  0.1991     0.0432  1.0625     0.0763   -0.0123       0.0501
+ss/a.ldsc.parquet ss/c.ldsc.parquet     NA     NA     NA        NA  0.0100     0.0500  1.0000     0.0100        NA           NA
+
+Analysis finished at Fri Dec 18 14:00:00 2026
+"""
+
+
+def test_parse_rg_log_and_summarise(tmp_path):
+    from ldsc_rg_summary import parse_rg_log, summarise
+    df = parse_rg_log(RG_LOG)
+    assert df[['p1', 'p2']].values.tolist() == [['a', 'b'], ['a', 'c']]
+    assert (df.loc[0, 'rg'], df.loc[0, 'gcov_int']) == (0.4876, -0.0123) and np.isnan(df.loc[1, 'rg'])
+    (tmp_path / 'a.ldsc_rg.log').write_text(RG_LOG)
+    meta = pd.DataFrame({'analysis': ['a', 'b', 'c'], 'ancestry': ['EUR'] * 3})
+    out = summarise([str(tmp_path / 'a.ldsc_rg.log')], meta)
+    assert out.columns[:3].tolist() == ['p1', 'p2', 'ancestry'] and out['ancestry'].tolist() == ['EUR', 'EUR']

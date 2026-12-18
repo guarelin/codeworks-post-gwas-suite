@@ -13,7 +13,7 @@ nextflow.enable.dsl = 2
 include { validateParameters } from 'plugin/nf-schema'
 include { HARMONIZE }          from './subworkflows/harmonize'
 include { WRITE_RUN_PLAN }     from './modules/write_run_plan'
-include { LDSC_HERITABILITY }  from './subworkflows/ldsc_heritability'
+include { LDSC }               from './subworkflows/ldsc'
 
 /*
  * Analyses: the references each one needs (resource names in the reference sheet, matched to the
@@ -28,7 +28,7 @@ def analysesSpec() { return [
     known_loci       : [needs: ['known_loci'],                               per: 'sumstats', implemented: false],
     ldsc_h2          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'sumstats', implemented: true ],
     ldsc_partitioned : [needs: ['ldsc_baseline', 'ldsc_w_ld', 'ldsc_frq'],   per: 'sumstats', implemented: false],
-    ldsc_rg          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'group',    implemented: false],
+    ldsc_rg          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'group',    implemented: true ],
     popcorn          : [needs: ['popcorn_scores'],                           per: 'group',    implemented: false],
     meta             : [needs: [],                                           per: 'group',    implemented: false],
     magma            : [needs: ['magma_gene_loc', 'magma_bfile'],            per: 'sumstats', implemented: false],
@@ -140,14 +140,12 @@ def optFile(Map ref, String placeholder) {
 }
 
 /*
- * LD score inputs per ancestry for the rows that run `analysis`: precomputed (ldsc_ref_ld, a path to the
+ * LD score inputs for each ancestry in `ancestries`: precomputed (ldsc_ref_ld, a path to the
  * .l2.ldscore.(parquet|gz) files, with {chr} if split by chromosome; M files sit next to them) wins over
  * computing from ld_panel (+ optional hm3_snps BED and ld_panel_keep sample list).
  * Returns [panels: [[anc, chr, fmt, files, hm3, keep]], precomputed: [[anc, [ld], [m]]]].
  */
-def ldscInputs(String analysis, List plan, List rows, Map refs, List chrs) {
-    def runs = plan.findAll { it[0] == analysis && it[2] == 'run' }*.get(1) as Set
-    def ancestries = rows.findAll { it.analysis in runs }*.ancestry.unique()
+def ldscInputs(List ancestries, Map refs, List chrs) {
     def panels = [], precomputed = []
     ancestries.each { anc ->
         def pre = findRef(refs, 'ldsc_ref_ld', anc)
@@ -164,6 +162,37 @@ def ldscInputs(String analysis, List plan, List rows, Map refs, List chrs) {
         }
     }
     return [panels: panels, precomputed: precomputed]
+}
+
+def hasLdscRef(Map refs, String anc) {
+    return findRef(refs, 'ldsc_ref_ld', anc) || findRef(refs, 'ld_panel', anc)
+}
+
+/*
+ * LDSC rg jobs: [ancestry, focal, [focal, others...]], within an ancestry only (cross-ancestry rg is Popcorn's job).
+ * With focal traits (--ldsc_rg_focal), each focal is correlated with every non-focal trait of its ancestry
+ * (one-vs-one, one-vs-many, few-vs-many). Without, all pairs: trait i against every later trait j > i.
+ * Members are the rows whose analyses column allows ldsc_rg.
+ */
+def rgJobs(List rows, Map refs, List focal) {
+    def members = rows.findAll { !it.analyses || 'ldsc_rg' in it.analyses }
+    def unknown = focal.findAll { f -> !(f in members*.analysis) }
+    if (unknown) error "--ldsc_rg_focal: ${unknown} are not sumstats rows that run ldsc_rg"
+    def jobs = []
+    members.groupBy { it.ancestry }.each { anc, rs ->
+        def names = rs*.analysis
+        if (!hasLdscRef(refs, anc)) { log.warn "ldsc_rg: no LD reference for ancestry ${anc}; skipping ${names}"; return }
+        if (names.size() < 2) { log.warn "ldsc_rg: ${names} is the only ${anc} trait; skipping"; return }
+        if (focal) {
+            def others = names.findAll { !(it in focal) }
+            names.findAll { it in focal }.each { f -> if (others) jobs << [anc, f, [f] + others] }
+        } else {
+            names.eachWithIndex { n, i -> if (i < names.size() - 1) jobs << [anc, n, names[i..-1]] }
+        }
+    }
+    def ancestries = members*.ancestry.unique()
+    if (ancestries.size() > 1) log.info "ldsc_rg: pairs are formed within ancestry only (${ancestries.join(', ')}); use popcorn across ancestries"
+    return jobs
 }
 
 def runsFor(List plan, String analysis) {
@@ -205,12 +234,16 @@ workflow {
 
     // Each analysis reads HARMONIZE.out.sumstats, filtered to the rows the plan runs it for.
     def ldsc_h2_runs = runsFor(plan, 'ldsc_h2')
-    if (ldsc_h2_runs) {
-        def ldsc_in = ldscInputs('ldsc_h2', plan, rows, refs, chrs)
-        LDSC_HERITABILITY(
-            HARMONIZE.out.sumstats.filter { m, f -> m.analysis in ldsc_h2_runs },
+    def rg_jobs = runsFor(plan, 'ldsc_rg') ? rgJobs(rows, refs, toList(params.ldsc_rg_focal ?: '')) : []
+    def ldsc_rows = ldsc_h2_runs + (rg_jobs.collect { it[2] }.flatten() as Set)
+    if (ldsc_rows) {
+        def ldsc_in = ldscInputs(rows.findAll { it.analysis in ldsc_rows }*.ancestry.unique(), refs, chrs)
+        LDSC(
+            HARMONIZE.out.sumstats.filter { m, f -> m.analysis in ldsc_rows },
             Channel.fromList(ldsc_in.panels),
-            Channel.fromList(ldsc_in.precomputed))
+            Channel.fromList(ldsc_in.precomputed),
+            ldsc_h2_runs as List,
+            Channel.fromList(rg_jobs))
     }
 }
 

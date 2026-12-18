@@ -28,7 +28,10 @@
 - Liftover (bin/liftover_sumstats.py): BED6 `[P-1, P)` with row IDs, strand recorded, alleles complemented on `-`,
   alt contigs / chromosome changes / post-lift collisions dropped. The old Snakemake `[P, P+1)` method was 2 bp low
   on reverse-strand chains and wrong at chain-block edges (checked against Ensembl, ../scripts/verify_liftover.py).
-- LDSC h2 (subworkflows/ldsc_heritability): LD scores per ancestry, precomputed (`ldsc_ref_ld`) or computed from
+- LDSC (subworkflows/ldsc): h2 and rg share the reference and LDSC_PREP_SUMSTATS. rg jobs (`rgJobs()` in main.nf)
+  are within ancestry: focal traits (`--ldsc_rg_focal`) vs every non-focal trait, or all pairs when unset.
+  External consortium sumstats are just more sheet rows. Cross-ancestry rg is Popcorn's job.
+- LDSC h2: LD scores per ancestry, precomputed (`ldsc_ref_ld`) or computed from
   `ld_panel` per chromosome, merged into one reference (no {chr} pattern, so no chr 1-22 stub files). Sumstats are
   matched to the reference by chr/pos (+ alleles when present) and take the reference's SNP IDs. Same LD scores for
   --ref-ld and --w-ld. Liability scale only for binary traits with pop_prev + case/control counts.

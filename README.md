@@ -4,7 +4,7 @@ One Nextflow pipeline for post-GWAS work. Give it a sheet of summary statistics 
 it harmonises every file to GWAS-SSF on hg38, then runs the analyses you switch on with `--analyses`. An analysis
 whose references aren't there is skipped, with the reason in `run_plan.tsv`.
 
-Status (0.1): HARMONIZE and LDSC h2 work. LDSC rg and partitioned h2, MAGMA, SMR, Popcorn, meta-analysis, clumping
+Status (0.1): HARMONIZE, LDSC h2 and LDSC rg work. Partitioned h2, MAGMA, SMR, Popcorn, meta-analysis, clumping
 and PRS are registered and come next.
 
 ```bash
@@ -40,8 +40,8 @@ ancestry without its own entry); `format` is `bfile` (default) or `pfile` for PL
 
 | Resource | Used by | Path |
 |---|---|---|
-| `ldsc_ref_ld` | ldsc_h2 | Precomputed LD scores, `.l2.ldscore.parquet` or `.l2.ldscore.gz`, `{chr}` if split; `.l2.M` alongside |
-| `ld_panel` | ldsc_h2 (when no `ldsc_ref_ld`) | PLINK prefix, `{chr}` if split; LD scores are computed per chromosome |
+| `ldsc_ref_ld` | ldsc_h2, ldsc_rg | Precomputed LD scores, `.l2.ldscore.parquet` or `.l2.ldscore.gz`, `{chr}` if split; `.l2.M` alongside |
+| `ld_panel` | ldsc_h2, ldsc_rg (when no `ldsc_ref_ld`) | PLINK prefix, `{chr}` if split; LD scores are computed per chromosome |
 | `hm3_snps` | ldsc_h2 (optional) | UCSC BED of SNPs to compute LD scores on (e.g. HapMap3 b38) |
 | `ld_panel_keep` | ldsc_h2 (optional) | Sample list to subset the panel to one ancestry |
 
@@ -51,5 +51,7 @@ ancestry without its own entry); `format` is `bfile` (default) or `pfile` for PL
 - `harmonize/liftover/<analysis>.liftover.json`: counts of unmapped, complemented and dropped variants
 - `ldsc/ldsc_h2_results.tsv`: h2 (observed; liability for binary traits with `pop_prev`), intercept, ratio, λGC per analysis;
   `ldsc/h2/*.log`, `ldsc/sumstats/*.ldsc_prep.json` (SNP filtering counts), `ldsc/reference/*.json`
+- `ldsc/ldsc_rg_results.tsv`: rg, SE, p, h2 and intercepts per trait pair (within ancestry); `ldsc/rg/*.log`.
+  `--ldsc_rg_focal a,b` correlates a and b with every other trait; unset, all pairs. Add consortium sumstats as rows.
 - `run_plan.tsv`: every requested analysis × sumstats, run or skipped and why
 - `manifest.json` (I/O standard v0)
