@@ -84,6 +84,16 @@ nextflow_pipeline {
             assert rep.catalog_rows_matching_traits > 0 : "no catalog rows for ${rep.traits_of_interest}"
             assert rep.curated_rows == 1 && rep.all.found > 0
 
+            // MAGMA (only with MAGMA_BINARY set: MAGMA can't be redistributed): the planted APOE signal makes APOE the top
+            // gene and the gene sets were tested; without it, magma is skipped with the reason in run_plan.tsv
+            if (System.getenv('MAGMA_BINARY')) {
+                def mg = new groovy.json.JsonSlurper().parse(file("$outputDir/magma/EUR_qt1.magma_summary.json"))
+                assert mg.genes_tested > 10 && mg.top_genes[0].SYMBOL == 'APOE' : "top genes: ${mg.top_genes.take(3)}"
+                assert mg.gene_sets_tested == 3 && mg.collections == ['test_gene_sets.entrez']
+            } else {
+                assert plan.find { it[0] == 'magma' && it[1] == 'EUR_qt1' }[3].contains('magma_binary')
+            }
+
             def manifest = new groovy.json.JsonSlurper().parse(file("$outputDir/manifest.json"))
             assert manifest.io_standard == 'v0'
             assert manifest.outputs.find { it.path == 'harmonize/EUR_qt1.harmonized.tsv.gz' }?.format == 'gwas-ssf'
@@ -104,7 +114,9 @@ nextflow_pipeline {
             //       2x MERGE_CLUMP_RESULTS, 1x COMPILE_RESULTS, 2x PLOT_LOCI, 2x PLOT_CLUMPS,
             //       1x SPLIT_GWAS_CATALOG_ROWS, 1x MERGE_KNOWN_LOCI, 1x LOOKUP_CLUMPS_IN_CATALOG (catalog file given,
             //       no download), 1x ADD_OVERLAP_PROVENANCE, 2x REPLICATION_LOOKUP
-            assert workflow.trace.tasks().size() == 50
+            // MAGMA (EUR_qt1, 2 chromosomes): MAGMA_ANNOTATE, 2x MAGMA_GENE_CHR, MAGMA_MERGE, GMT_TO_MAGMA, MAGMA_GENE_SET,
+            //       MAGMA_SUMMARY
+            assert workflow.trace.tasks().size() == (System.getenv('MAGMA_BINARY') ? 57 : 50)
         }
     }
 

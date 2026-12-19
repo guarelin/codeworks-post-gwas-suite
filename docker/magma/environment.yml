@@ -1,0 +1,8 @@
+# MAGMA image: the MAGMA binary (downloaded from CTG at build time, never committed) + Python for bin/magma_*.py.
+name: base
+channels: [conda-forge]
+dependencies:
+  - python=3.12
+  - pandas=2.2
+  - numpy=1.26
+  - procps-ng

@@ -49,6 +49,10 @@
 - CLUMP (subworkflows/clump): ported from pmbb-nf-toolkit-plink2-clump @ b50b4d0 (docs/provenance.md); keep its
   process names and bin/ scripts unchanged so fixes can move both ways. Runs in pennbiobank/plink2-clump:1.0.0.
 - Out of scope: PRS weights (P+T, PRS-CS(x), LDpred2: separate PRS pipeline, see GenoPred) and plink2-score.
+- MAGMA (subworkflows/magma): LD reference = ld_panel (hg38, bfile), not MAGMA's hg19 g1000 files. Annotation per
+  ancestry, gene test per (analysis, chr) with --batch, merge, gene sets per GMT collection (Entrez IDs), summary.
+  MAGMA's license forbids redistribution: no MAGMA image; the user's binary (`--magma_binary`) is staged and copied
+  into each MAGMA task (base image). Tests run MAGMA only when MAGMA_BINARY is set. `survival_n` (events/total) sets N for survival traits in LDSC and MAGMA.
 - LDSC (subworkflows/ldsc): h2 and rg share the reference and LDSC_PREP_SUMSTATS. rg jobs (`rgJobs()` in main.nf)
   are within ancestry: focal traits (`--ldsc_rg_focal`) vs every non-focal trait, or all pairs when unset.
   External consortium sumstats are just more sheet rows. Cross-ancestry rg is Popcorn's job.

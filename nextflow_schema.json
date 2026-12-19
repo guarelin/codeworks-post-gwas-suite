@@ -32,7 +32,7 @@
         "analyses": {
           "type": "string",
           "default": "harmonize",
-          "description": "Comma-separated analyses to run. harmonize always runs. Known: harmonize, qc_plots, clump, ldsc_h2, ldsc_partitioned, ldsc_rg, popcorn, meta, magma, smr. Implemented: harmonize, clump, ldsc_h2, ldsc_rg; the others are listed as skipped in run_plan.tsv."
+          "description": "Comma-separated analyses to run. harmonize always runs. Known: harmonize, qc_plots, clump, ldsc_h2, ldsc_partitioned, ldsc_rg, popcorn, meta, magma, smr. Implemented: harmonize, clump, ldsc_h2, ldsc_rg, magma; the others are listed as skipped in run_plan.tsv."
         },
         "chromosome_list": {
           "type": "array",
@@ -64,6 +64,15 @@
             "22"
           ],
           "description": "Chromosomes used where an analysis works per chromosome (LD scores from ld_panel; {chr} in reference paths). Autosomes only for LDSC."
+        },
+        "survival_n": {
+          "type": "string",
+          "default": "events",
+          "enum": [
+            "events",
+            "total"
+          ],
+          "description": "Sample size used for survival traits in LDSC and MAGMA: events (n_events column, e.g. SAIGE N_event; the information in a Cox score test scales with events) or total (n). Falls back to n when n_events is missing; the per-analysis JSON reports record which was used."
         }
       }
     },
@@ -152,15 +161,6 @@
         "ldsc_rg_focal": {
           "type": "string",
           "description": "Comma-separated focal sumstats (analysis names) for ldsc_rg. Each is correlated with every non-focal trait of the same ancestry (one-vs-one, one-vs-many, few-vs-many). Unset: all pairs within each ancestry."
-        },
-        "ldsc_survival_n": {
-          "type": "string",
-          "default": "events",
-          "enum": [
-            "events",
-            "total"
-          ],
-          "description": "LDSC sample size for survival traits: events (n_events column, e.g. SAIGE N_event; the information in a Cox score test scales with events) or total (n). Falls back to n when n_events is missing; ldsc/sumstats/*.json records which was used."
         }
       }
     },
@@ -304,6 +304,24 @@
           "description": "Keep only biallelic A/C/G/T SNVs in the 1000G panels. Default false: indels are kept so clumping can use them (LDSC uses SNVs only either way)."
         }
       }
+    },
+    "magma_options": {
+      "title": "MAGMA",
+      "type": "object",
+      "description": "Gene and gene-set analysis with MAGMA (your own binary, --magma_binary). Reference sheet: magma_gene_loc (NCBI38.gene.loc), ld_panel (bfile; the LD reference), gene_sets (optional Entrez GMT file or glob, e.g. MSigDB *.entrez.gmt).",
+      "properties": {
+        "magma_window": {
+          "type": "string",
+          "default": "35,10",
+          "pattern": "^[0-9]+(,[0-9]+)?$",
+          "description": "magma --annotate window in kb: upstream,downstream of each gene (35,10 is common; 0 for gene bodies only)."
+        },
+        "magma_binary": {
+          "type": "string",
+          "format": "file-path",
+          "description": "Path to your MAGMA executable (Linux x86-64; download from https://github.com/cadeleeuw/MAGMA and accept its terms). MAGMA may not be redistributed, so the suite ships no MAGMA image; the binary is staged into each MAGMA task. Without it, magma is skipped with the reason in run_plan.tsv."
+        }
+      }
     }
   },
   "allOf": [
@@ -324,6 +342,9 @@
     },
     {
       "$ref": "#/$defs/references_options"
+    },
+    {
+      "$ref": "#/$defs/magma_options"
     },
     {
       "$ref": "#/$defs/output_options"

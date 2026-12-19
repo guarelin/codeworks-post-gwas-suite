@@ -15,6 +15,7 @@ include { HARMONIZE }          from './subworkflows/harmonize'
 include { WRITE_RUN_PLAN }     from './modules/write_run_plan'
 include { LDSC }               from './subworkflows/ldsc'
 include { CLUMP }              from './subworkflows/clump'
+include { MAGMA }              from './subworkflows/magma'
 include { LIFTOVER_PANEL }     from './modules/liftover_panel'
 include { REFERENCES }         from './subworkflows/references'
 
@@ -33,7 +34,7 @@ def analysesSpec() { return [
     ldsc_rg          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'group',    implemented: true ],
     popcorn          : [needs: ['popcorn_scores'],                           per: 'group',    implemented: false],
     meta             : [needs: [],                                           per: 'group',    implemented: false],
-    magma            : [needs: ['magma_gene_loc', 'magma_bfile'],            per: 'sumstats', implemented: false],
+    magma            : [needs: ['magma_gene_loc', 'ld_panel', 'magma_binary'], per: 'sumstats', implemented: true ],
     smr              : [needs: ['smr_bld', 'smr_besd'],                      per: 'sumstats', implemented: false],
     // PRS weights (P+T, PRS-CS, PRS-CSx, LDpred2) and scoring are out of scope: separate PRS pipeline / plink2-score.
 ] }
@@ -244,6 +245,8 @@ workflow POST_GWAS {
 
     def rows = readSumstatsSheet(params.sumstats_sheet.toString(), formats(), builds())
     def refs = readReferenceSheet(params.reference_sheet ? params.reference_sheet.toString() : null, builds())
+    // tools the user supplies (license forbids redistribution) count as resources for the plan
+    if (params.magma_binary) refs['magma_binary'] = ['ALL': [path: params.magma_binary.toString(), format: 'bfile', build: 'NA']]
     def requested = (['harmonize'] + paramList(params.analyses)).unique()
     def plan = planAnalyses(requested, rows, refs, analysesSpec())
     def chrs = paramList(params.chromosome_list)
@@ -264,7 +267,8 @@ workflow POST_GWAS {
     def rg_jobs = runsFor(plan, 'ldsc_rg') ? rgJobs(rows, refs, paramList(params.ldsc_rg_focal ?: '')) : []
     def ldsc_rows = ldsc_h2_runs + (rg_jobs.collect { it[2] }.flatten() as Set)
     def ldsc_in = ldscInputs(rows.findAll { it.analysis in ldsc_rows }*.ancestry.unique(), refs, chrs)
-    def panel_ancestries = rows.findAll { it.analysis in clump_runs }*.ancestry + ldsc_in.panel_ancestries
+    def magma_runs = runsFor(plan, 'magma')
+    def panel_ancestries = rows.findAll { it.analysis in clump_runs || it.analysis in magma_runs }*.ancestry + ldsc_in.panel_ancestries
     def panel_specs = panelSpecs(panel_ancestries, refs, chrs)
 
     // ld_panel per (ancestry, chromosome): [anc, chr, fmt, [files]]; hg19 panels get a lifted .bim, nothing else copied
@@ -283,6 +287,21 @@ workflow POST_GWAS {
         // curated known-loci lists (reference sheet `known_loci`, any ancestry): looked up with the GWAS Catalog
         def curated = (refs['known_loci'] ?: [:]).values().collect { file(it.path, checkIfExists: !it.path.contains('://')) }.unique()
         CLUMP(HARMONIZE.out.sumstats.filter { m, f -> m.analysis in clump_runs }, clump_ld, curated)
+    }
+
+    if (magma_runs) {
+        // gene locations (any ancestry); gene sets: reference sheet gene_sets, a GMT file or a glob of them (optional)
+        def gene_loc = findRef(refs, 'magma_gene_loc', 'ALL') ?: refs['magma_gene_loc'].values().first()
+        def gene_sets = (refs['gene_sets'] ?: [:]).values().collectMany { r ->
+            r.path.contains('*') ? files(r.path) as List : [file(r.path, checkIfExists: !r.path.contains('://'))]
+        }.unique()
+        def magma_ancestries = rows.findAll { it.analysis in magma_runs }*.ancestry.unique()
+        MAGMA(
+            HARMONIZE.out.sumstats.filter { m, f -> m.analysis in magma_runs },
+            panels.filter { it[0] in magma_ancestries },
+            file(gene_loc.path, checkIfExists: !gene_loc.path.contains('://')),
+            gene_sets,
+            file(params.magma_binary, checkIfExists: true))
     }
 
     if (ldsc_rows) {

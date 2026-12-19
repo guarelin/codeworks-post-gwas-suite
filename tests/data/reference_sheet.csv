@@ -1,3 +1,5 @@
 resource,path,build,ancestry,format
 ld_panel,https://github.com/PMBB-Informatics-and-Genomics/pmbb-nf-toolkit-test-data/releases/download/core-1kg-hg38-panel-geno-v1/core_1kg_hg38_panel,38,ALL,bfile
 known_loci,${projectDir}/tests/data/test_known_loci.tsv,38,ALL,
+magma_gene_loc,${projectDir}/tests/data/test_gene.loc,38,ALL,
+gene_sets,${projectDir}/tests/data/test_gene_sets.entrez.gmt,NA,ALL,
