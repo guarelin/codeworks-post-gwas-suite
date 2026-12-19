@@ -71,6 +71,14 @@ nextflow_pipeline {
             assert file("$outputDir/clump/summary/all_loci.gwas_catalog_overlap.csv").exists()
             assert file("$outputDir/clump/summary/all_analysis_chr_min_pvals.csv").exists()
 
+            // known loci: catalog + curated list in one lookup, with provenance (curated APOE rs429358 in EUR_qt1's chr19 locus)
+            def known = path("$outputDir/clump/summary/all_loci.known_overlap.csv").readLines()
+            def khdr = known[0].split(',') as List
+            ['Lead_SNP_Match_Sources', 'Region_Overlap_Sources', 'Region_Overlap_Curated_Loci', 'Known_From_Curated', 'Known_From_GWAS_Catalog'].each {
+                assert it in khdr
+            }
+            assert known.drop(1).any { it.contains('curated:test_known_loci') && it.contains('APOE') } : 'no curated APOE match in all_loci.known_overlap.csv'
+
             def manifest = new groovy.json.JsonSlurper().parse(file("$outputDir/manifest.json"))
             assert manifest.io_standard == 'v0'
             assert manifest.outputs.find { it.path == 'harmonize/EUR_qt1.harmonized.tsv.gz' }?.format == 'gwas-ssf'
@@ -89,8 +97,9 @@ nextflow_pipeline {
             // CLUMP (2 analyses x 2 chromosomes; the stub reports MIN_P 0, so every chromosome is clumped):
             //       4x MAKE_CLUMP_CHR_INPUT, 4x CALL_PLINK_CLUMP, 4x COMPUTE_LD_FOR_CLUMP_SNPS, 1x MAKE_MIN_P_TABLE,
             //       2x MERGE_CLUMP_RESULTS, 1x COMPILE_RESULTS, 2x PLOT_LOCI, 2x PLOT_CLUMPS,
-            //       1x SPLIT_GWAS_CATALOG_ROWS, 1x LOOKUP_CLUMPS_IN_CATALOG (catalog file given, no download)
-            assert workflow.trace.tasks().size() == 46
+            //       1x SPLIT_GWAS_CATALOG_ROWS, 1x MERGE_KNOWN_LOCI, 1x LOOKUP_CLUMPS_IN_CATALOG (catalog file given,
+            //       no download), 1x ADD_OVERLAP_PROVENANCE
+            assert workflow.trace.tasks().size() == 48
         }
     }
 
@@ -109,8 +118,9 @@ nextflow_pipeline {
         then {
             assert workflow.success
             // KG_RESOLVE_FILES; DOWNLOAD_CHECKED 2x (VCF + .tbi) per chromosome + the panel = 5; KG_CHECK_LOCK;
-            // KG_POP_KEEP; KG_VCF_TO_BFILE 2 populations x 2 chromosomes = 4; WRITE_REFERENCE_SHEET
-            assert workflow.trace.tasks().size() == 13
+            // KG_POP_KEEP; KG_VCF_TO_BFILE 2 populations x chr22 = 2; KG_SEX_FILE; KG_VCF_TO_BFILE_X 2 populations = 2;
+            // WRITE_REFERENCE_SHEET
+            assert workflow.trace.tasks().size() == 14
             def sheet = path("$outputDir/reference_sheet.csv").readLines()
             assert sheet[0] == 'resource,path,build,ancestry,format'
             assert sheet.drop(1).collect { it.split(',')[3] }.toSet() == ['EUR', 'AFR'] as Set

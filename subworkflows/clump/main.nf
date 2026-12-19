@@ -2,8 +2,12 @@
  * CLUMP: LD clumping per (analysis, chromosome) with plink2, merged into loci, locus plots and an optional
  * GWAS Catalog lookup. Ported from pmbb-nf-toolkit-plink2-clump @ b50b4d0 (docs/provenance.md); process names,
  * bin/ scripts and output layout are kept so fixes can move between the two.
+ * Known loci: the GWAS Catalog (--gwas_catalog_lookup) and/or curated lists (reference sheet `known_loci`, hg38 TSVs)
+ * are merged into one lookup table (MERGE_KNOWN_LOCI) so the ported lookup checks both; ADD_OVERLAP_PROVENANCE then
+ * says which source matched (all_{clumps,loci}.known_overlap.csv).
  * take:  sumstats  [meta, harmonized.tsv.gz]  (rows the plan runs clump for)
  *        ld_ref    [analysis, chr, ld_format, [ld files]]  (the ancestry-matched panel per analysis x chromosome)
+ *        curated   list of curated known-loci TSVs (may be empty)
  * emit:  clumps (all_clumps.csv), loci (all_loci.csv)
  */
 include { MAKE_CLUMP_CHR_INPUT }      from '../../modules/make_clump_chr_input'
@@ -17,6 +21,8 @@ include { MAKE_LOCUS_PLOT as PLOT_CLUMPS } from '../../modules/make_locus_plot'
 include { DOWNLOAD_GWAS_CATALOG }     from '../../modules/download_gwas_catalog'
 include { SPLIT_GWAS_CATALOG_ROWS }   from '../../modules/split_gwas_catalog_rows'
 include { LOOKUP_CLUMPS_IN_CATALOG }  from '../../modules/lookup_clumps_in_catalog'
+include { MERGE_KNOWN_LOCI }          from '../../modules/merge_known_loci'
+include { ADD_OVERLAP_PROVENANCE }    from '../../modules/add_overlap_provenance'
 
 // MIN_P from a <analysis>.<chr>.min_p.csv (rows ANALYSIS, CHR, MIN_P); 2 when it can't be read.
 def readMinP(f) {
@@ -28,6 +34,7 @@ workflow CLUMP {
     take:
         sumstats
         ld_ref
+        curated
 
     main:
         // (analysis, chr, sumstats, ld_format, [ld files])
@@ -65,12 +72,18 @@ workflow CLUMP {
         PLOT_LOCI(MERGE_CLUMP_RESULTS.out.loci.join(plot_sumstats), 'loci')
         PLOT_CLUMPS(MERGE_CLUMP_RESULTS.out.clumps.join(plot_sumstats), 'clumps')
 
-        if (params.gwas_catalog_lookup) {
-            catalog = params.gwas_catalog_file ?
-                Channel.value(file(params.gwas_catalog_file, checkIfExists: !params.gwas_catalog_file.toString().contains('://'))) :
-                DOWNLOAD_GWAS_CATALOG()
-            SPLIT_GWAS_CATALOG_ROWS(catalog)
-            LOOKUP_CLUMPS_IN_CATALOG(SPLIT_GWAS_CATALOG_ROWS.out, COMPILE_RESULTS.out.clumps, COMPILE_RESULTS.out.loci)
+        if (params.gwas_catalog_lookup || curated) {
+            if (params.gwas_catalog_lookup) {
+                catalog = params.gwas_catalog_file ?
+                    Channel.value(file(params.gwas_catalog_file, checkIfExists: !params.gwas_catalog_file.toString().contains('://'))) :
+                    DOWNLOAD_GWAS_CATALOG()
+                split_catalog = SPLIT_GWAS_CATALOG_ROWS(catalog)
+            } else {
+                split_catalog = Channel.value(file("${projectDir}/assets/NO_FILE_CATALOG"))
+            }
+            MERGE_KNOWN_LOCI(split_catalog, curated ?: [file("${projectDir}/assets/NO_FILE_CURATED")])
+            LOOKUP_CLUMPS_IN_CATALOG(MERGE_KNOWN_LOCI.out.table, COMPILE_RESULTS.out.clumps, COMPILE_RESULTS.out.loci)
+            ADD_OVERLAP_PROVENANCE(LOOKUP_CLUMPS_IN_CATALOG.out.overlap)
         }
 
     emit:

@@ -16,7 +16,7 @@ process LDSC_RG_SUMMARY {
         cat > meta.tsv <<'EOF'
 ${body}
 EOF
-        ldsc_rg_summary.py --meta meta.tsv --logs ${logs.join(' ')} --out ldsc_rg_results.tsv
+        ldsc_rg_summary.py --meta meta.tsv --logs ${(logs instanceof List ? logs : [logs]).join(' ')} --out ldsc_rg_results.tsv
         """
 
     stub:

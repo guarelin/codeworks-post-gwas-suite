@@ -36,3 +36,24 @@ def test_is_bgzf(tmp_path):
     # a minimal BGZF file: one empty BGZF block is exactly the EOF marker
     good.write_bytes(BGZF_EOF + BGZF_EOF)
     assert is_bgzf(str(good))
+
+
+def test_merge_known_loci_and_provenance(tmp_path):
+    import json
+    import pandas as pd
+    from add_overlap_provenance import add_provenance
+    from merge_known_loci import curated_rows
+    f = tmp_path / 'als_survival.tsv'
+    f.write_text('locus\tchromosome\tbase_pair_location\trsid\ttrait\tefo\tpmid\n'
+                 'UNC13A\t19\t17641880\trs12608932\tALS survival\tEFO_0000253\t\n')
+    rows = curated_rows(str(f))
+    assert rows.loc[0, 'STUDY ACCESSION'] == 'curated:als_survival:UNC13A' and rows.loc[0, 'CHR_POS'] == '17641880'
+    lead = json.dumps([['ALS survival', 'EFO_0000253', 'PMID:', 'curated:als_survival:UNC13A']])
+    region = json.dumps([['amyotrophic lateral sclerosis', 'EFO_0000253', '19:17650000', 'PMID:1', 'GCST000001'],
+                         ['ALS survival', 'EFO_0000253', '19:17641880', 'PMID:', 'curated:als_survival:UNC13A']])
+    df = add_provenance(pd.DataFrame({'Lead_SNP_Matches_JSON': [lead, None], 'Region_Overlap_Matches_JSON': [region, None]}))
+    assert df.loc[0, 'Lead_SNP_Match_Sources'] == 'curated:als_survival'
+    assert df.loc[0, 'Region_Overlap_Sources'] == 'curated:als_survival;gwas_catalog'
+    assert df.loc[0, 'Region_Overlap_Curated_Loci'] == 'UNC13A'
+    assert bool(df.loc[0, 'Known_From_Curated']) and bool(df.loc[0, 'Known_From_GWAS_Catalog'])
+    assert not bool(df.loc[1, 'Known_From_Curated']) and df.loc[1, 'Region_Overlap_Sources'] == ''

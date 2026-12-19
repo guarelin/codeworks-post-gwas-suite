@@ -37,6 +37,15 @@
   files in place (BGZF magic + EOF block), download the rest with checks (bin/download_checked.py), and keep an md5 lock.
 - Never write to a staged input: with `stageAs: 'dir/*'`, `x.name` includes the dir prefix, and writing it goes
   through the symlink to the user's file (this overwrote a fixture once). Write outputs to their own directory.
+- A `path` input given a list of one file arrives as a single Path: `.join()`/`.findAll()` then walk the path's
+  components. Wrap first: `(x instanceof List ? x : [x])`. A one-item queue channel fed next to a many-item one is
+  consumed once: use `.first()` (or Channel.value) for shared single inputs.
+- Don't name script functions after Nextflow operators (toList, collect, map, ...): it shadows them
+  (`toList` did; renamed `paramList`).
+- Known loci: the GWAS Catalog and curated lists (reference sheet `known_loci`, hg38 TSV) are merged into one table
+  in the catalog layout (bin/merge_known_loci.py; curated rows' STUDY ACCESSION = curated:<list>:<locus>), looked up
+  by the unchanged ported script, then ADD_OVERLAP_PROVENANCE writes all_{clumps,loci}.known_overlap.csv with
+  *_Sources / Known_From_Curated / Known_From_GWAS_Catalog. There is no separate known_loci analysis.
 - CLUMP (subworkflows/clump): ported from pmbb-nf-toolkit-plink2-clump @ b50b4d0 (docs/provenance.md); keep its
   process names and bin/ scripts unchanged so fixes can move both ways. Runs in pennbiobank/plink2-clump:1.0.0.
 - Out of scope: PRS weights (P+T, PRS-CS(x), LDpred2: separate PRS pipeline, see GenoPred) and plink2-score.

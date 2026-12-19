@@ -4,7 +4,7 @@ One Nextflow pipeline for post-GWAS work. Give it a sheet of summary statistics 
 it harmonises every file to GWAS-SSF on hg38, then runs the analyses you switch on with `--analyses`. An analysis
 whose references aren't there is skipped, with the reason in `run_plan.tsv`.
 
-Status (0.1): HARMONIZE, clumping, LDSC h2 and LDSC rg work. Partitioned h2, MAGMA, SMR, Popcorn, known loci and meta-analysis
+Status (0.1): HARMONIZE, clumping, LDSC h2 and LDSC rg work. Partitioned h2, MAGMA, SMR, Popcorn and meta-analysis
 are registered and come next. PRS weights and scoring are out of scope (separate PRS pipeline, plink2-score).
 
 ```bash
@@ -60,6 +60,7 @@ ancestry without its own entry); `format` is `bfile` (default) or `pfile` for PL
 | `ldsc_ref_ld` | ldsc_h2, ldsc_rg | Precomputed LD scores, `.l2.ldscore.parquet` or `.l2.ldscore.gz`, `{chr}` if split; `.l2.M` alongside |
 | `ld_panel` | clump; ldsc_h2, ldsc_rg (when no `ldsc_ref_ld`) | PLINK prefix, `{chr}` if split; LD scores are computed per chromosome. May be hg19 (bfile): only the `.bim` is lifted, genotypes are not copied |
 | `hm3_snps` | ldsc_h2 (optional) | UCSC BED of SNPs to compute LD scores on (e.g. HapMap3 b38) |
+| `known_loci` | clump (optional) | Curated hg38 TSV: `chromosome`, `base_pair_location`, `trait` (+ `locus`, `rsid`, `efo`, `pmid`); looked up with the GWAS Catalog |
 | `ld_panel_keep` | ldsc_h2 (optional) | Sample list to subset the panel to one ancestry |
 
 ## Outputs
@@ -72,6 +73,8 @@ ancestry without its own entry); `format` is `bfile` (default) or `pfile` for PL
   `--ldsc_rg_focal a,b` correlates a and b with every other trait; unset, all pairs. Add consortium sumstats as rows.
 - `clump/summary/all_clumps.csv`, `all_loci.csv`, min-p table and (with `--gwas_catalog_lookup`) catalog overlaps;
   `clump/{Output,LD,Results}/`, `clump/plots/`. Same layout as pmbb-nf-toolkit-plink2-clump.
+  `all_{clumps,loci}.known_overlap.csv` adds which source matched each locus (`gwas_catalog`, `curated:<list>`).
+  `--traits_of_interest` matches trait names and EFO/MONDO IDs (for ALS: EFO_0000253, MONDO_0004976).
 - `references/liftover/*.liftover.json`: per hg19 panel `.bim`, variants kept, unmapped, moved chromosome or out of order
 - `run_plan.tsv`: every requested analysis × sumstats, run or skipped and why
 - `manifest.json` (I/O standard v0)

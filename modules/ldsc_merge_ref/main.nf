@@ -12,9 +12,11 @@ process LDSC_MERGE_REF {
         path "${ancestry}.ref.json", emit: report
 
     script:
-        def mArg = m.findAll { !it.name.startsWith('NO_FILE') }
+        // a single staged file arrives as a Path, not a List: wrap before using list methods
+        def lds = ld instanceof List ? ld : [ld]
+        def mArg = (m instanceof List ? m : [m]).findAll { !it.toString().tokenize('/')[-1].startsWith('NO_FILE') }
         """
-        ldsc_merge_ref.py --ld ${ld.join(' ')} ${mArg ? '--m ' + mArg.join(' ') : ''} --out ${ancestry}.ref
+        ldsc_merge_ref.py --ld ${lds.join(' ')} ${mArg ? '--m ' + mArg.join(' ') : ''} --out ${ancestry}.ref
         """
 
     stub:

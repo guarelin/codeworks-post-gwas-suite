@@ -1,0 +1,3 @@
+# Test fixture: curated known loci (hg38). APOE rs429358 position checked against Ensembl GRCh38.
+locus	chromosome	base_pair_location	rsid	trait	efo	pmid
+APOE	19	44908684	rs429358	LDL cholesterol	EFO_0004611	

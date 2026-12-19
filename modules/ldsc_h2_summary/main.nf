@@ -17,7 +17,7 @@ process LDSC_H2_SUMMARY {
         cat > meta.tsv <<'EOF'
 ${body}
 EOF
-        ldsc_h2_summary.py --meta meta.tsv --logs ${logs.join(' ')} --out ldsc_h2_results.tsv
+        ldsc_h2_summary.py --meta meta.tsv --logs ${(logs instanceof List ? logs : [logs]).join(' ')} --out ldsc_h2_results.tsv
         """
 
     stub:

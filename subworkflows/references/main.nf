@@ -8,7 +8,8 @@
  *                        (MD5_FILE); anything missing or broken is downloaded and checked (DOWNLOAD_CHECKED)
  *   KG_CHECK_LOCK        md5s vs checksums.md5 from a previous run (in --kg_vcf_dir), fail on any change
  *   KG_POP_KEEP          sample lists per super-population from the panel file
- *   KG_VCF_TO_BFILE      per (population, chromosome) PLINK bfiles
+ *   KG_VCF_TO_BFILE      per (population, chromosome) PLINK bfiles; chrX via KG_VCF_TO_BFILE_X with sexes from the
+ *                        panel file (KG_SEX_FILE) and the PARs split out
  *   WRITE_REFERENCE_SHEET  ld_panel rows (build 19: the analysis mode lifts only the .bim)
  */
 include { KG_RESOLVE_FILES }      from '../../modules/kg_resolve_files'
@@ -16,7 +17,8 @@ include { DOWNLOAD_CHECKED }      from '../../modules/download_checked'
 include { MD5_FILE }              from '../../modules/md5_file'
 include { KG_CHECK_LOCK }         from '../../modules/kg_check_lock'
 include { KG_POP_KEEP }           from '../../modules/kg_pop_keep'
-include { KG_VCF_TO_BFILE }       from '../../modules/kg_vcf_to_bfile'
+include { KG_VCF_TO_BFILE; KG_VCF_TO_BFILE_X } from '../../modules/kg_vcf_to_bfile'
+include { KG_SEX_FILE }           from '../../modules/kg_sex_file'
 include { WRITE_REFERENCE_SHEET } from '../../modules/write_reference_sheet'
 
 // Complete BGZF file: gzip magic with the extra-field flag, and the 28-byte BGZF end-of-file block.
@@ -80,11 +82,15 @@ workflow REFERENCES {
         KG_POP_KEEP(got.panel.map { it[1] }, pops)
         keeps = KG_POP_KEEP.out.keep.flatten().map { f -> [f.baseName, f] }                    // [pop, samples]
 
-        KG_VCF_TO_BFILE(vcfs.map { c, f, m -> [c, f] }.combine(keeps))
+        to_convert = vcfs.map { c, f, m -> [c, f] }.combine(keeps).branch { x: it[0] == 'X'; auto: true }
+        KG_VCF_TO_BFILE(to_convert.auto)
+        KG_SEX_FILE(got.panel.map { it[1] })
+        KG_VCF_TO_BFILE_X(to_convert.x, KG_SEX_FILE.out.sex.first())   // value channel: reused for every population
+        bfiles = KG_VCF_TO_BFILE.out.bfile.mix(KG_VCF_TO_BFILE_X.out.bfile)
 
         def outdir = file(params.outdir).toAbsolutePath()
         def sheet_rows = pops.collect { p -> ['ld_panel', "${outdir}/1kg_phase3_hg19/plink/${p}/1KG_${p}.chr{chr}", '19', p, 'bfile'] }
-        WRITE_REFERENCE_SHEET(sheet_rows, KG_VCF_TO_BFILE.out.bfile.collect())
+        WRITE_REFERENCE_SHEET(sheet_rows, bfiles.collect())
 
     emit:
         sheet = WRITE_REFERENCE_SHEET.out.sheet

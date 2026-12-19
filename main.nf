@@ -28,7 +28,6 @@ def analysesSpec() { return [
     harmonize        : [needs: [],                                           per: 'sumstats', implemented: true ],
     qc_plots         : [needs: [],                                           per: 'sumstats', implemented: false],
     clump            : [needs: ['ld_panel'],                                 per: 'sumstats', implemented: true ],
-    known_loci       : [needs: ['known_loci'],                               per: 'sumstats', implemented: false],
     ldsc_h2          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'sumstats', implemented: true ],
     ldsc_partitioned : [needs: ['ldsc_baseline', 'ldsc_w_ld', 'ldsc_frq'],   per: 'sumstats', implemented: false],
     ldsc_rg          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'group',    implemented: true ],
@@ -215,7 +214,7 @@ def runsFor(List plan, String analysis) {
     return plan.findAll { it[0] == analysis && it[2] == 'run' }*.get(1) as Set
 }
 
-def toList(x) {
+def paramList(x) {
     return (x instanceof Collection ? x : x.toString().split(',')).collect { it.toString().trim() }.findAll { it }
 }
 
@@ -245,9 +244,9 @@ workflow POST_GWAS {
 
     def rows = readSumstatsSheet(params.sumstats_sheet.toString(), formats(), builds())
     def refs = readReferenceSheet(params.reference_sheet ? params.reference_sheet.toString() : null, builds())
-    def requested = (['harmonize'] + toList(params.analyses)).unique()
+    def requested = (['harmonize'] + paramList(params.analyses)).unique()
     def plan = planAnalyses(requested, rows, refs, analysesSpec())
-    def chrs = toList(params.chromosome_list)
+    def chrs = paramList(params.chromosome_list)
     plan.findAll { it[2] == 'skipped' }.each { log.warn "skipping ${it[0]} for ${it[1]}: ${it[3]}" }
     WRITE_RUN_PLAN(plan)
 
@@ -262,7 +261,7 @@ workflow POST_GWAS {
     // Which rows run what (plan), and which ancestries need the ld_panel genotypes.
     def clump_runs = runsFor(plan, 'clump')
     def ldsc_h2_runs = runsFor(plan, 'ldsc_h2')
-    def rg_jobs = runsFor(plan, 'ldsc_rg') ? rgJobs(rows, refs, toList(params.ldsc_rg_focal ?: '')) : []
+    def rg_jobs = runsFor(plan, 'ldsc_rg') ? rgJobs(rows, refs, paramList(params.ldsc_rg_focal ?: '')) : []
     def ldsc_rows = ldsc_h2_runs + (rg_jobs.collect { it[2] }.flatten() as Set)
     def ldsc_in = ldscInputs(rows.findAll { it.analysis in ldsc_rows }*.ancestry.unique(), refs, chrs)
     def panel_ancestries = rows.findAll { it.analysis in clump_runs }*.ancestry + ldsc_in.panel_ancestries
@@ -281,7 +280,9 @@ workflow POST_GWAS {
         clump_ld = Channel.fromList(rows.findAll { it.analysis in clump_runs }.collect { [it.ancestry, it.analysis] })
             .combine(panels, by: 0)
             .map { a, analysis, c, fmt, files -> [analysis, c, fmt, files] }
-        CLUMP(HARMONIZE.out.sumstats.filter { m, f -> m.analysis in clump_runs }, clump_ld)
+        // curated known-loci lists (reference sheet `known_loci`, any ancestry): looked up with the GWAS Catalog
+        def curated = (refs['known_loci'] ?: [:]).values().collect { file(it.path, checkIfExists: !it.path.contains('://')) }.unique()
+        CLUMP(HARMONIZE.out.sumstats.filter { m, f -> m.analysis in clump_runs }, clump_ld, curated)
     }
 
     if (ldsc_rows) {

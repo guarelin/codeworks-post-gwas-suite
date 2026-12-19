@@ -2,7 +2,8 @@
 // 1kg_phase3_hg19/vcf/) and fail on any difference; write checksums.md5 there for the next run.
 process KG_CHECK_LOCK {
     label 'process_single'
-    publishDir "${params.outdir}/1kg_phase3_hg19/vcf", mode: params.publish_dir_mode
+    // always copied: hard-linking over the previous lock (also this task's input) fails
+    publishDir "${params.outdir}/1kg_phase3_hg19/vcf", mode: 'copy', overwrite: true
 
     input:
         path md5s, stageAs: 'md5/*'
