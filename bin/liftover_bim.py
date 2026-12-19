@@ -10,7 +10,8 @@ when the variant lands on the minus strand (the .bed codes genotypes by allele c
 
 Every other variant stays in its row (the .bed still has it) but is made unusable: ID liftover_dropped_<row>,
 alleles N / . (never match A/C/G/T sumstats; dropped by plink2 --snps-only just-acgt), and the position of the
-previous kept variant so the file stays sorted. cM is set to 0 (not valid after liftover). Positional IDs
+previous kept variant so the file stays sorted. Kept variants that collide (same new position and alleles, or same
+rewritten ID) are all dropped. cM is set to 0 (not valid after liftover). Positional IDs
 (chr:pos:A:B) of kept variants are rewritten in the new build; rsIDs are kept.
 """
 import argparse
@@ -85,6 +86,16 @@ def apply_bim_liftover(bim, lifted):
     new_ids = ids[0].fillna('') + out['chr_n'] + ':' + out['pos'].astype(str) + ':' + a3 + ':' + a4
     out.loc[positional, 'id'] = new_ids[positional]
     counts['ids_rewritten'] = int(positional.sum())
+
+    # different source variants can land on the same position with the same alleles (and so the same rewritten ID):
+    # drop every copy, as liftover_sumstats.py does, since plink2 refuses duplicate IDs and they're ambiguous anyway
+    a_lo = out[['a1', 'a2']].min(axis=1)
+    a_hi = out[['a1', 'a2']].max(axis=1)
+    collide = keep & (pd.DataFrame({'c': out['chr_n'], 'p': out['pos'], 'lo': a_lo, 'hi': a_hi})[keep]
+                      .duplicated(keep=False).reindex(out.index, fill_value=False))
+    collide |= keep & out['id'].where(keep).duplicated(keep=False).reindex(out.index, fill_value=False) & out['id'].notna()
+    counts['collisions_dropped'] = int(collide.sum())
+    keep &= ~collide
 
     drop = ~keep
     out.loc[drop, 'id'] = ['liftover_dropped_%d' % i for i in out.index[drop]]

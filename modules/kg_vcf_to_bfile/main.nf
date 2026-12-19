@@ -1,9 +1,9 @@
 // Per (super-population, chromosome): 1000 Genomes VCF -> PLINK bfile. Biallelic SNVs and indels, MAF filter in
-// the population, IDs chr:pos:ref:alt, duplicates removed. hg19: post-gwas-suite lifts only the .bim when used.
+// the population, IDs chr:pos:ref:alt, duplicates removed. hg19 intermediate (not published): LIFTOVER_PANEL +
+// KG_SORT_PANEL turn it into the published hg38 panel.
 process KG_VCF_TO_BFILE {
     tag "${pop}.${chr}"
     label 'process_medium'
-    publishDir "${params.outdir}/1kg_phase3_hg19/plink/${pop}", mode: params.publish_dir_mode
 
     input:
         tuple val(chr), path(vcf), val(pop), path(keep)
@@ -34,7 +34,6 @@ process KG_VCF_TO_BFILE {
 process KG_VCF_TO_BFILE_X {
     tag "${pop}.${chr}"
     label 'process_medium'
-    publishDir "${params.outdir}/1kg_phase3_hg19/plink/${pop}", mode: params.publish_dir_mode
 
     input:
         tuple val(chr), path(vcf), val(pop), path(keep)

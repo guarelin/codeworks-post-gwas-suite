@@ -117,3 +117,16 @@ def test_prep_uses_n_events_for_survival_and_falls_back():
     assert out['N'].tolist() == [800] and c['n_column'] == 'n_events'
     out, c = prep(ss.drop(columns='n_events'), ref, 'n_events')
     assert out['N'].tolist() == [1000] and 'n_column_fallback' in c
+
+
+def test_hm3_extract_detects_coordinate_convention(tmp_path):
+    from hm3_extract import choose, read_list
+    bim = pd.DataFrame({'chr': ['22'] * 3, 'pos': [100, 200, 300], 'a1': ['A', 'C', 'G'], 'a2': ['G', 'T', 'A']})
+    one_based = tmp_path / 'one.bed'      # position in the start column (PMBB polyfun fork's HapMap3 file)
+    one_based.write_text('chr22\t100\t101\trs1\tA\tG\nchr22\t300\t301\trs3\tA\tG\n')
+    ucsc = tmp_path / 'ucsc.bed'          # true 0-based start
+    ucsc.write_text('chr22\t99\t100\trs1\tG\tA\nchr22\t199\t200\trs2\tC\tT\n')
+    pos, used, counts = choose(read_list(str(one_based), '22'), bim)
+    assert sorted(pos) == [100, 300] and used.startswith('1-based')
+    pos, used, counts = choose(read_list(str(ucsc), '22'), bim)
+    assert sorted(pos) == [100, 200] and used.startswith('0-based')

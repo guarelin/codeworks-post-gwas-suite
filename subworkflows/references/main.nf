@@ -10,7 +10,10 @@
  *   KG_POP_KEEP          sample lists per super-population from the panel file
  *   KG_VCF_TO_BFILE      per (population, chromosome) PLINK bfiles; chrX via KG_VCF_TO_BFILE_X with sexes from the
  *                        panel file (KG_SEX_FILE) and the PARs split out
- *   WRITE_REFERENCE_SHEET  ld_panel rows (build 19: the analysis mode lifts only the .bim)
+ *   LIFTOVER_PANEL       hg19 .bim -> hg38 (same rows; unliftable or colliding variants marked as placeholders)
+ *   KG_SORT_PANEL        drop placeholders and duplicates, sort, write the published hg38 bfile
+ *   WRITE_REFERENCE_SHEET  ld_panel rows (build 38)
+ * The hg19 PLINK files are work-directory intermediates, never published.
  */
 include { KG_RESOLVE_FILES }      from '../../modules/kg_resolve_files'
 include { DOWNLOAD_CHECKED }      from '../../modules/download_checked'
@@ -19,6 +22,8 @@ include { KG_CHECK_LOCK }         from '../../modules/kg_check_lock'
 include { KG_POP_KEEP }           from '../../modules/kg_pop_keep'
 include { KG_VCF_TO_BFILE; KG_VCF_TO_BFILE_X } from '../../modules/kg_vcf_to_bfile'
 include { KG_SEX_FILE }           from '../../modules/kg_sex_file'
+include { LIFTOVER_PANEL }        from '../../modules/liftover_panel'
+include { KG_SORT_PANEL }         from '../../modules/kg_sort_panel'
 include { WRITE_REFERENCE_SHEET } from '../../modules/write_reference_sheet'
 
 // Complete BGZF file: gzip magic with the extra-field flag, and the 28-byte BGZF end-of-file block.
@@ -86,10 +91,19 @@ workflow REFERENCES {
         KG_VCF_TO_BFILE(to_convert.auto)
         KG_SEX_FILE(got.panel.map { it[1] })
         KG_VCF_TO_BFILE_X(to_convert.x, KG_SEX_FILE.out.sex.first())   // value channel: reused for every population
-        bfiles = KG_VCF_TO_BFILE.out.bfile.mix(KG_VCF_TO_BFILE_X.out.bfile)
+        hg19 = KG_VCF_TO_BFILE.out.bfile.mix(KG_VCF_TO_BFILE_X.out.bfile)        // [pop, chr, [bed, bim, fam]]
+
+        // lift each .bim to hg38, then drop placeholders/duplicates and sort into the published panel
+        chain = Channel.value(file(params.chain_hg19_to_hg38, checkIfExists: !params.chain_hg19_to_hg38.toString().contains('://')))
+        LIFTOVER_PANEL(hg19.map { p, c, files -> ["${p}:${c}", files[1]] }, chain)
+        KG_SORT_PANEL(
+            hg19.map { p, c, files -> ["${p}:${c}", p, c, files] }
+                .join(LIFTOVER_PANEL.out.bim)
+                .map { k, p, c, files, bim -> [p, c, [files[0], bim, files[2]]] })
+        bfiles = KG_SORT_PANEL.out.bfile
 
         def outdir = file(params.outdir).toAbsolutePath()
-        def sheet_rows = pops.collect { p -> ['ld_panel', "${outdir}/1kg_phase3_hg19/plink/${p}/1KG_${p}.chr{chr}", '19', p, 'bfile'] }
+        def sheet_rows = pops.collect { p -> ['ld_panel', "${outdir}/1kg_phase3_hg38/plink/${p}/1KG_${p}.chr{chr}", '38', p, 'bfile'] }
         WRITE_REFERENCE_SHEET(sheet_rows, bfiles.collect())
 
     emit:

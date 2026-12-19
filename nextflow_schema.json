@@ -297,6 +297,11 @@
           "minimum": 0,
           "maximum": 0.5,
           "description": "Minimum MAF within each population for the PLINK panels."
+        },
+        "kg_snps_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep only biallelic A/C/G/T SNVs in the 1000G panels. Default false: indels are kept so clumping can use them (LDSC uses SNVs only either way)."
         }
       }
     }

@@ -40,7 +40,7 @@ def test_apply_bim_liftover_keeps_rows_and_order():
     assert out.loc[1, ['a1', 'a2']].tolist() == ['N', '.'] and out.loc[1, 'pos'] == 1000   # previous kept position
     assert (out['cm'] == 0).all()
     assert c == {'input': 6, 'unmapped': 1, 'chromosome_changed_or_non_primary': 1, 'dropped_out_of_order': 1,
-                 'minus_strand_complemented': 1, 'ids_rewritten': 0, 'kept': 3}
+                 'minus_strand_complemented': 1, 'ids_rewritten': 0, 'collisions_dropped': 0, 'kept': 3}
 
 
 def test_positional_ids_are_rewritten_in_the_new_build():
@@ -62,3 +62,15 @@ def test_refuses_to_overwrite_its_input(tmp_path):
                         '--report', 'r.json'], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode != 0 and 'refusing' in r.stderr
     assert src.read_text() == '22\tv1\t0\t100\tA\tG\n'
+
+
+def test_collisions_after_liftover_are_all_dropped():
+    # two hg19 indels that land on the same hg38 position with the same alleles (seen on chr8 in 1000G)
+    bim = pd.DataFrame([['8', '8:100:AAC:A', 0, 100, 'A', 'AAC'], ['8', '8:150:A:G', 0, 150, 'A', 'G'],
+                        ['8', '8:200:AAC:A', 0, 200, 'A', 'AAC'], ['8', '8:300:C:T', 0, 300, 'C', 'T']], columns=BIM_COLS)
+    lo = lifted([['chr8', 999, 1000, '0', 0, '+'], ['chr8', 1099, 1100, '1', 0, '+'],
+                 ['chr8', 999, 1000, '2', 0, '+'], ['chr8', 2999, 3000, '3', 0, '+']])
+    out, c = apply_bim_liftover(bim, lo)
+    assert c['collisions_dropped'] == 2 and c['kept'] == 1
+    assert out['id'].tolist()[3] == '8:3000:C:T' and out['id'].str.startswith('liftover_dropped_').sum() == 3
+    assert not out.loc[~out['id'].str.startswith('liftover_dropped_'), 'id'].duplicated().any()
