@@ -34,7 +34,7 @@ def analysesSpec() { return [
     ldsc_rg          : [needs: [['ldsc_ref_ld'], ['ld_panel']],             per: 'group',    implemented: true ],
     popcorn          : [needs: ['popcorn_scores'],                           per: 'group',    implemented: false],
     meta             : [needs: [],                                           per: 'group',    implemented: false],
-    magma            : [needs: ['magma_gene_loc', 'ld_panel', 'magma_binary'], per: 'sumstats', implemented: true ],
+    magma            : [needs: ['magma_gene_loc', params.magma_panel, 'magma_binary'], per: 'sumstats', implemented: true ],
     smr              : [needs: ['smr_bld', 'smr_besd'],                      per: 'sumstats', implemented: false],
     // PRS weights (P+T, PRS-CS, PRS-CSx, LDpred2) and scoring are out of scope: separate PRS pipeline / plink2-score.
 ] }
@@ -114,7 +114,7 @@ def readReferenceSheet(String path, Map builds) {
 // chromosome when the prefix has {chr}); globs need at least one match.
 def refExists(String path, String fmt, String resource) {
     if (path.contains('://')) return true
-    if (resource == 'ld_panel') {
+    if (resource in ['ld_panel', 'magma_g1000']) {
         def p = path.replace('{chr}', '1')
         return file(p + (fmt == 'pfile' ? '.pgen' : '.bed')).exists()
     }
@@ -164,15 +164,15 @@ def optFile(Map ref, String placeholder) {
 }
 
 /*
- * ld_panel filesets per (ancestry, chromosome): [anc, chr, fmt, [files], lift_key]. lift_key is the .bim path when
- * the panel is hg19 (LIFTOVER_PANEL replaces the .bim), else null.
+ * LD panel filesets per (resource, ancestry, chromosome): [resource, anc, chr, fmt, [files], lift_key]. resource is
+ * ld_panel or magma_g1000; lift_key is the .bim path when the panel is hg19 (LIFTOVER_PANEL replaces the .bim), else null.
  */
-def panelSpecs(List ancestries, Map refs, List chrs) {
+def panelSpecs(String resource, List ancestries, Map refs, List chrs) {
     return ancestries.unique().collectMany { anc ->
-        def panel = findRef(refs, 'ld_panel', anc)
+        def panel = findRef(refs, resource, anc)
         chrs.collect { c ->
             def files = ldFiles(panel.path, panel.format, c)
-            [anc, c, panel.format, files, panel.build == '19' ? files[1].toString() : null]
+            [resource, anc, c, panel.format, files, panel.build == '19' ? files[1].toString() : null]
         }
     }
 }
@@ -288,16 +288,22 @@ workflow POST_GWAS {
     def ldsc_rows = ldsc_h2_runs + (rg_jobs.collect { it[2] }.flatten() as Set)
     def ldsc_in = ldscInputs(rows.findAll { it.analysis in ldsc_rows }*.ancestry.unique(), refs, chrs)
     def magma_runs = runsFor(plan, 'magma')
-    def panel_ancestries = rows.findAll { it.analysis in clump_runs || it.analysis in magma_runs }*.ancestry + ldsc_in.panel_ancestries
-    def panel_specs = panelSpecs(panel_ancestries, refs, chrs)
+    def magma_ancestries = rows.findAll { it.analysis in magma_runs }*.ancestry.unique()
+    def magma_on_ld_panel = params.magma_panel == 'ld_panel'
+    def panel_ancestries = rows.findAll { it.analysis in clump_runs }*.ancestry + ldsc_in.panel_ancestries +
+                           (magma_on_ld_panel ? magma_ancestries : [])
+    def panel_specs = panelSpecs('ld_panel', panel_ancestries, refs, chrs) +
+                      (magma_on_ld_panel ? [] : panelSpecs('magma_g1000', magma_ancestries, refs, chrs))
 
     // ld_panel per (ancestry, chromosome): [anc, chr, fmt, [files]]; hg19 panels get a lifted .bim, nothing else copied
-    LIFTOVER_PANEL(Channel.fromList(panel_specs.findAll { it[4] }.collect { [it[4], it[3][1]] }.unique { it[0] }), chain_ch)
-    panel_split = Channel.fromList(panel_specs).branch { lift: it[4] != null; plain: true }
-    panels = panel_split.plain.map { a, c, fmt, files, k -> [a, c, fmt, files] }
-        .mix(panel_split.lift.map { a, c, fmt, files, k -> [k, a, c, fmt, files] }
+    LIFTOVER_PANEL(Channel.fromList(panel_specs.findAll { it[5] }.collect { [it[5], it[4][1]] }.unique { it[0] }), chain_ch)
+    panel_split = Channel.fromList(panel_specs).branch { lift: it[5] != null; plain: true }
+    all_panels = panel_split.plain.map { r, a, c, fmt, files, k -> [r, a, c, fmt, files] }
+        .mix(panel_split.lift.map { r, a, c, fmt, files, k -> [k, r, a, c, fmt, files] }
             .combine(LIFTOVER_PANEL.out.bim, by: 0)
-            .map { k, a, c, fmt, files, bim -> [a, c, fmt, [files[0], bim, files[2]]] })
+            .map { k, r, a, c, fmt, files, bim -> [r, a, c, fmt, [files[0], bim, files[2]]] })
+    panels = all_panels.filter { it[0] == 'ld_panel' }.map { r, a, c, fmt, files -> [a, c, fmt, files] }
+    magma_panels = all_panels.filter { it[0] == params.magma_panel }.map { r, a, c, fmt, files -> [a, c, fmt, files] }
 
     // Each analysis reads HARMONIZE.out.sumstats, filtered to the rows the plan runs it for.
     if (clump_runs) {
@@ -315,10 +321,9 @@ workflow POST_GWAS {
         def gene_sets = (refs['gene_sets'] ?: [:]).values().collectMany { r ->
             r.path.contains('*') ? files(r.path) as List : [file(r.path, checkIfExists: !r.path.contains('://'))]
         }.unique()
-        def magma_ancestries = rows.findAll { it.analysis in magma_runs }*.ancestry.unique()
         MAGMA(
             HARMONIZE.out.sumstats.filter { m, f -> m.analysis in magma_runs },
-            panels.filter { it[0] in magma_ancestries },
+            magma_panels.filter { it[0] in magma_ancestries },
             file(gene_loc.path, checkIfExists: !gene_loc.path.contains('://')),
             gene_sets,
             file(params.magma_binary, checkIfExists: true))

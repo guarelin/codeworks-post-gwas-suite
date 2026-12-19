@@ -13,7 +13,9 @@ process LOOKUP_CLUMPS_IN_CATALOG {
         path 'gwas_catalog_{clumps,loci}_lookup_count_summary.txt', emit: summary
 
     script:
-        def traits = (params.traits_of_interest ?: []).collect { "'" + it.toString().replace("'", "'\\''") + "'" }.join(' ')
+        // a list (config) or a comma-separated string (command line)
+        def toi = params.traits_of_interest ?: []
+        def traits = (toi instanceof Collection ? toi : toi.toString().split(',')*.trim().findAll { it }).collect { "'" + it.toString().replace("'", "'\\''") + "'" }.join(' ')
         """
         lookup_clumps_in_catalog.py \\
             --gwas ${gwas_catalog_processed} \\

@@ -13,7 +13,9 @@ process REPLICATION_LOOKUP {
         tuple val(meta), path("${meta.analysis}.known_loci_replication.json"), emit: summary
 
     script:
-        def traits = (params.traits_of_interest ?: []).collect { "'" + it.toString().replace("'", "'\\''") + "'" }.join(' ')
+        // a list (config) or a comma-separated string (command line)
+        def toi = params.traits_of_interest ?: []
+        def traits = (toi instanceof Collection ? toi : toi.toString().split(',')*.trim().findAll { it }).collect { "'" + it.toString().replace("'", "'\\''") + "'" }.join(' ')
         """
         replication_lookup.py \\
             --sumstats ${sumstats} --known ${known} --analysis ${meta.analysis} \\

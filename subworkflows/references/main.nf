@@ -18,8 +18,8 @@
  * The hg19 PLINK files are work-directory intermediates, never published.
  *
  * magma_gene_loc  NCBI38.gene.loc from the MAGMA GitHub repo (auxiliary/) -> magma/; reference sheet magma_gene_loc.
- * magma_g1000     MAGMA's own 1000G LD reference per population (Zenodo; hg19, rsIDs, whole-genome bfile) -> magma/g1000/.
- *                 Not used by default (the suite's LD panel is the hg38 kg_phase3 panel); listed as magma_g1000 rows.
+ * magma_g1000     MAGMA's own 1000G LD reference per population (Zenodo; PLINK bfile + .synonyms, hg19, rsIDs) ->
+ *                 magma/g1000/; magma_g1000 rows. MAGMA uses it with --magma_panel magma_g1000 (.bim lifted in the run).
  * msigdb          MSigDB Entrez GMTs (--msigdb_collections) from the Broad release directory -> msigdb/. MSigDB may ask
  *                 for a (free) login: a failed download is skipped with a warning; download by hand into msigdb/.
  */

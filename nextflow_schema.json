@@ -35,7 +35,10 @@
           "description": "Comma-separated analyses to run. harmonize always runs. Known: harmonize, qc_plots, clump, ldsc_h2, ldsc_partitioned, ldsc_rg, popcorn, meta, magma, smr. Implemented: harmonize, clump, ldsc_h2, ldsc_rg, magma; the others are listed as skipped in run_plan.tsv."
         },
         "chromosome_list": {
-          "type": "array",
+          "type": [
+            "array",
+            "string"
+          ],
           "items": {
             "type": "string"
           },
@@ -63,7 +66,7 @@
             "21",
             "22"
           ],
-          "description": "Chromosomes used where an analysis works per chromosome (LD scores from ld_panel; {chr} in reference paths). Autosomes only for LDSC."
+          "description": "Chromosomes used where an analysis works per chromosome (LD scores from ld_panel; {chr} in reference paths). Autosomes only for LDSC. A list, or a comma-separated string on the command line."
         },
         "survival_n": {
           "type": "string",
@@ -220,12 +223,15 @@
           "hidden": true
         },
         "traits_of_interest": {
-          "type": "array",
+          "type": [
+            "array",
+            "string"
+          ],
           "default": [],
           "items": {
             "type": "string"
           },
-          "description": "Trait names or EFO IDs (e.g. 'LDL cholesterol', 'EFO_0001065'). Matches are case-insensitive substrings of the catalog's MAPPED_TRAIT and EFO ID, and add the *_In_Traits_Of_Interest columns. Matched as case-insensitive substrings of the matched trait names and EFO/MONDO IDs, so IDs work too (e.g. EFO_0000253, MONDO_0004976 for ALS)."
+          "description": "Trait names or EFO IDs (e.g. 'LDL cholesterol', 'EFO_0001065'). Matches are case-insensitive substrings of the catalog's MAPPED_TRAIT and EFO ID, and add the *_In_Traits_Of_Interest columns. Matched as case-insensitive substrings of the matched trait names and EFO/MONDO IDs, so IDs work too (e.g. EFO_0000253, MONDO_0004976 for ALS). A list, or a comma-separated string on the command line."
         }
       }
     },
@@ -235,7 +241,10 @@
       "description": "Used with --mode references. outdir is the references directory; files already there (or in --kg_vcf_dir) are reused when complete.",
       "properties": {
         "references_chromosomes": {
-          "type": "array",
+          "type": [
+            "array",
+            "string"
+          ],
           "items": {
             "type": "string"
           },
@@ -264,7 +273,7 @@
             "22",
             "X"
           ],
-          "description": "Chromosomes to fetch and convert."
+          "description": "Chromosomes to fetch and convert. A list, or a comma-separated string on the command line."
         },
         "kg_base_url": {
           "type": "string",
@@ -282,14 +291,17 @@
           "description": "Local copy of the release index page, for offline runs and tests."
         },
         "kg_populations": {
-          "type": "array",
+          "type": [
+            "array",
+            "string"
+          ],
           "items": {
             "type": "string"
           },
           "default": [
             "EUR"
           ],
-          "description": "1000 Genomes super-populations (EUR, AFR, AMR, EAS, SAS) to make PLINK panels for."
+          "description": "1000 Genomes super-populations (EUR, AFR, AMR, EAS, SAS) to make PLINK panels for. A list, or a comma-separated string on the command line."
         },
         "kg_maf": {
           "type": "number",
@@ -304,21 +316,19 @@
           "description": "Keep only biallelic A/C/G/T SNVs in the 1000G panels. Default false: indels are kept so clumping can use them (LDSC uses SNVs only either way)."
         },
         "references_recipes": {
-          "type": "array",
+          "type": [
+            "array",
+            "string"
+          ],
           "items": {
-            "type": "string",
-            "enum": [
-              "kg_phase3",
-              "magma_gene_loc",
-              "magma_g1000",
-              "msigdb"
-            ]
+            "type": "string"
           },
           "default": [
             "kg_phase3",
-            "magma_gene_loc"
+            "magma_gene_loc",
+            "magma_g1000"
           ],
-          "description": "What to build: kg_phase3 (1000G phase 3 VCFs -> sorted hg38 PLINK panels per population), magma_gene_loc (NCBI38.gene.loc), magma_g1000 (MAGMA's hg19 1000G LD reference per population; not used by default), msigdb (Entrez GMTs; may need a login)."
+          "description": "What to build: kg_phase3 (1000G phase 3 VCFs -> sorted hg38 PLINK panels per population), magma_gene_loc (NCBI38.gene.loc), magma_g1000 (MAGMA's 1000G LD reference per population: PLINK bfile + .synonyms, hg19, rsIDs; used for MAGMA with --magma_panel magma_g1000), msigdb (Entrez GMTs; may need a login). A list, or a comma-separated string on the command line."
         },
         "magma_gene_loc_url": {
           "type": "string",
@@ -331,21 +341,17 @@
           "description": "MAGMA's 1000G LD reference zips (Zenodo); {pop} is replaced by each of --magma_g1000_populations."
         },
         "magma_g1000_populations": {
-          "type": "array",
+          "type": [
+            "array",
+            "string"
+          ],
           "items": {
-            "type": "string",
-            "enum": [
-              "afr",
-              "amr",
-              "eas",
-              "eur",
-              "sas"
-            ]
+            "type": "string"
           },
           "default": [
             "eur"
           ],
-          "description": "Populations for the magma_g1000 recipe."
+          "description": "Populations for the magma_g1000 recipe: afr, amr, eas, eur, sas. A list, or a comma-separated string on the command line."
         },
         "msigdb_base_url": {
           "type": "string",
@@ -358,7 +364,10 @@
           "description": "MSigDB release (directory name and file-name version), e.g. 2025.1.Hs."
         },
         "msigdb_collections": {
-          "type": "array",
+          "type": [
+            "array",
+            "string"
+          ],
           "items": {
             "type": "string"
           },
@@ -367,7 +376,7 @@
             "c2.cp",
             "c5.go.bp"
           ],
-          "description": "MSigDB collections to fetch as <collection>.v<release>.entrez.gmt (KEGG has extra license terms; leave it out unless needed)."
+          "description": "MSigDB collections to fetch as <collection>.v<release>.entrez.gmt (KEGG has extra license terms; leave it out unless needed). A list, or a comma-separated string on the command line."
         }
       }
     },
@@ -386,6 +395,15 @@
           "type": "string",
           "format": "file-path",
           "description": "Path to your MAGMA executable (Linux x86-64; download from https://github.com/cadeleeuw/MAGMA and accept its terms). MAGMA may not be redistributed, so the suite ships no MAGMA image; the binary is staged into each MAGMA task. Without it, magma is skipped with the reason in run_plan.tsv."
+        },
+        "magma_panel": {
+          "type": "string",
+          "default": "ld_panel",
+          "enum": [
+            "ld_panel",
+            "magma_g1000"
+          ],
+          "description": "LD reference for MAGMA: ld_panel (the reference sheet's panel, e.g. the hg38 1000G panels from references mode) or magma_g1000 (MAGMA's own 1000G files from references mode; hg19, so their .bim is lifted in the run without copying genotypes)."
         }
       }
     }
