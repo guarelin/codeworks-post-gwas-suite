@@ -95,12 +95,32 @@ def readReferenceSheet(String path, Map builds) {
         if (!(fmt in ['bfile', 'pfile'])) error "reference_sheet line ${r._line}: format must be bfile or pfile, not '${r.format}'"
         def build = (!b || b == 'na') ? 'NA' : builds[b]
         if (!build) error "reference_sheet line ${r._line}: unknown build '${r.build}'"
-        def liftable = r.resource == 'ld_panel' && fmt == 'bfile' && build == '19'
+        // hg19 allowed: an ld_panel bfile (its .bim is lifted in the run) and magma_g1000 (listed, not used)
+        def liftable = (r.resource == 'ld_panel' && fmt == 'bfile' && build == '19') || r.resource == 'magma_g1000'
         if (build != 'NA' && build != '38' && !liftable)
             error "reference_sheet line ${r._line}: ${r.resource} is build ${r.build}; only hg38 resources are accepted, except an hg19 ld_panel in bfile format (lifted in the run)"
+        // a local file (or glob) that isn't there counts as a missing reference: the analyses that need it are skipped
+        // with the reason in run_plan.tsv, instead of the whole run failing
+        if (!refExists(r.path, fmt, r.resource)) {
+            log.warn "reference_sheet line ${r._line}: ${r.resource} not found at ${r.path}; analyses needing it will be skipped"
+            return
+        }
         refs.get(r.resource, [:])[(r.ancestry ?: 'ALL').toUpperCase()] = [path: r.path, format: fmt, build: build]
     }
     return refs
+}
+
+// Does a reference path exist? URLs are trusted; PLINK prefixes (ld_panel) are checked via their .bed/.pgen (first
+// chromosome when the prefix has {chr}); globs need at least one match.
+def refExists(String path, String fmt, String resource) {
+    if (path.contains('://')) return true
+    if (resource == 'ld_panel') {
+        def p = path.replace('{chr}', '1')
+        return file(p + (fmt == 'pfile' ? '.pgen' : '.bed')).exists()
+    }
+    if (path.contains('{chr}')) return file(path.replace('{chr}', '1')).exists()
+    if (path.contains('*')) return files(path).size() > 0
+    return file(path).exists()
 }
 
 def findRef(Map refs, String resource, String ancestry) {

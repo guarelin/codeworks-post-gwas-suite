@@ -136,12 +136,14 @@ nextflow_pipeline {
             assert workflow.success
             // KG_RESOLVE_FILES; DOWNLOAD_CHECKED 2x (VCF + .tbi) per chromosome + the panel = 5; KG_CHECK_LOCK;
             // KG_POP_KEEP; KG_VCF_TO_BFILE 2 populations x chr22 = 2; KG_SEX_FILE; KG_VCF_TO_BFILE_X 2 populations = 2;
-            // LIFTOVER_PANEL 4; KG_SORT_PANEL 4; WRITE_REFERENCE_SHEET
-            assert workflow.trace.tasks().size() == 22
+            // LIFTOVER_PANEL 4; KG_SORT_PANEL 4; DOWNLOAD_MAGMA (NCBI38.gene.loc, default recipes); WRITE_REFERENCE_SHEET
+            assert workflow.trace.tasks().size() == 23
             def sheet = path("$outputDir/reference_sheet.csv").readLines()
             assert sheet[0] == 'resource,path,build,ancestry,format'
-            assert sheet.drop(1).collect { it.split(',')[3] }.toSet() == ['EUR', 'AFR'] as Set
-            assert sheet.drop(1).every { it.contains('/1kg_phase3_hg38/plink/') && it.contains('.chr{chr},38,') }
+            def panels = sheet.drop(1).findAll { it.startsWith('ld_panel,') }
+            assert panels.collect { it.split(',')[3] }.toSet() == ['EUR', 'AFR'] as Set
+            assert panels.every { it.contains('/1kg_phase3_hg38/plink/') && it.contains('.chr{chr},38,') }
+            assert sheet.any { it.startsWith('magma_gene_loc,') && it.contains('/magma/NCBI38.gene.loc,38,') }
         }
     }
 }

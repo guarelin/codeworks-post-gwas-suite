@@ -302,6 +302,72 @@
           "type": "boolean",
           "default": false,
           "description": "Keep only biallelic A/C/G/T SNVs in the 1000G panels. Default false: indels are kept so clumping can use them (LDSC uses SNVs only either way)."
+        },
+        "references_recipes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "kg_phase3",
+              "magma_gene_loc",
+              "magma_g1000",
+              "msigdb"
+            ]
+          },
+          "default": [
+            "kg_phase3",
+            "magma_gene_loc"
+          ],
+          "description": "What to build: kg_phase3 (1000G phase 3 VCFs -> sorted hg38 PLINK panels per population), magma_gene_loc (NCBI38.gene.loc), magma_g1000 (MAGMA's hg19 1000G LD reference per population; not used by default), msigdb (Entrez GMTs; may need a login)."
+        },
+        "magma_gene_loc_url": {
+          "type": "string",
+          "default": "https://raw.githubusercontent.com/cadeleeuw/MAGMA/main/auxiliary/NCBI38.gene.loc",
+          "description": "MAGMA hg38 gene locations (MAGMA GitHub repo, auxiliary/)."
+        },
+        "magma_g1000_url": {
+          "type": "string",
+          "default": "https://zenodo.org/records/24716621/files/g1000_{pop}.zip?download=1",
+          "description": "MAGMA's 1000G LD reference zips (Zenodo); {pop} is replaced by each of --magma_g1000_populations."
+        },
+        "magma_g1000_populations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "afr",
+              "amr",
+              "eas",
+              "eur",
+              "sas"
+            ]
+          },
+          "default": [
+            "eur"
+          ],
+          "description": "Populations for the magma_g1000 recipe."
+        },
+        "msigdb_base_url": {
+          "type": "string",
+          "default": "https://data.broadinstitute.org/gsea-msigdb/msigdb/release/",
+          "description": "MSigDB release directory root."
+        },
+        "msigdb_release": {
+          "type": "string",
+          "default": "2025.1.Hs",
+          "description": "MSigDB release (directory name and file-name version), e.g. 2025.1.Hs."
+        },
+        "msigdb_collections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "h.all",
+            "c2.cp",
+            "c5.go.bp"
+          ],
+          "description": "MSigDB collections to fetch as <collection>.v<release>.entrez.gmt (KEGG has extra license terms; leave it out unless needed)."
         }
       }
     },

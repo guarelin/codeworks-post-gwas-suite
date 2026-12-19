@@ -28,6 +28,17 @@ nextflow run . -profile docker --mode references --outdir ~/references/post-gwas
     --kg_vcf_dir ~/path/to/existing/1kg/vcfs --kg_populations EUR,AFR -resume
 ```
 
+Recipes (`--references_recipes`, default `kg_phase3,magma_gene_loc`):
+
+| Recipe | Builds | Source |
+|---|---|---|
+| `kg_phase3` | sorted, deduplicated hg38 PLINK panels per population (`--kg_populations`) | 1000 Genomes phase 3 VCFs (EBI), lifted |
+| `magma_gene_loc` | `magma/NCBI38.gene.loc` | MAGMA GitHub repo, `auxiliary/` |
+| `magma_g1000` | `magma/g1000/g1000_<pop>.*` (hg19, rsIDs; listed, not used by default) | MAGMA's Zenodo record |
+| `msigdb` | `msigdb/<collection>.v<release>.entrez.gmt` (`--msigdb_collections`) | Broad MSigDB release directory; may need a login, failures are skipped |
+
+`reference_sheet.csv` lists everything built by this or earlier references runs in the same folder.
+
 - File names come from the release's index page (chrX's version tag differs from the autosomes').
 - VCFs already in `--kg_vcf_dir` (or downloaded by a previous references run) are used in place when the VCF and its
   `.tbi` are complete BGZF files; anything missing or broken (e.g. an HTML error page saved as `.vcf.gz`) is

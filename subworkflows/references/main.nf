@@ -2,7 +2,9 @@
  * REFERENCES (--mode references): build reference files from clean public sources and write reference_sheet.csv
  * for the analysis mode. outdir is the references directory.
  *
- * Recipe kg_phase3_hg19 (1000 Genomes phase 3, hg19):
+ * Recipes (--references_recipes): kg_phase3, magma_gene_loc, magma_g1000, msigdb.
+ *
+ * kg_phase3 (1000 Genomes phase 3, hg19 VCFs -> hg38 PLINK panels):
  *   KG_RESOLVE_FILES     file names from the server index (chrX's version tag differs from the autosomes')
  *   local or download    a VCF + .tbi already in --kg_vcf_dir is used in place when both are complete BGZF files
  *                        (MD5_FILE); anything missing or broken is downloaded and checked (DOWNLOAD_CHECKED)
@@ -14,9 +16,18 @@
  *   KG_SORT_PANEL        drop placeholders and duplicates, sort, write the published hg38 bfile
  *   WRITE_REFERENCE_SHEET  ld_panel rows (build 38)
  * The hg19 PLINK files are work-directory intermediates, never published.
+ *
+ * magma_gene_loc  NCBI38.gene.loc from the MAGMA GitHub repo (auxiliary/) -> magma/; reference sheet magma_gene_loc.
+ * magma_g1000     MAGMA's own 1000G LD reference per population (Zenodo; hg19, rsIDs, whole-genome bfile) -> magma/g1000/.
+ *                 Not used by default (the suite's LD panel is the hg38 kg_phase3 panel); listed as magma_g1000 rows.
+ * msigdb          MSigDB Entrez GMTs (--msigdb_collections) from the Broad release directory -> msigdb/. MSigDB may ask
+ *                 for a (free) login: a failed download is skipped with a warning; download by hand into msigdb/.
  */
 include { KG_RESOLVE_FILES }      from '../../modules/kg_resolve_files'
 include { DOWNLOAD_CHECKED }      from '../../modules/download_checked'
+include { DOWNLOAD_CHECKED as DOWNLOAD_MAGMA }  from '../../modules/download_checked'
+include { DOWNLOAD_CHECKED as DOWNLOAD_MSIGDB } from '../../modules/download_checked'
+include { UNZIP_FLAT }            from '../../modules/unzip_flat'
 include { MD5_FILE }              from '../../modules/md5_file'
 include { KG_CHECK_LOCK }         from '../../modules/kg_check_lock'
 include { KG_POP_KEEP }           from '../../modules/kg_pop_keep'
@@ -27,6 +38,10 @@ include { KG_SORT_PANEL }         from '../../modules/kg_sort_panel'
 include { WRITE_REFERENCE_SHEET } from '../../modules/write_reference_sheet'
 
 // Complete BGZF file: gzip magic with the extra-field flag, and the 28-byte BGZF end-of-file block.
+def paramValues(x) {
+    return (x instanceof Collection ? x : x.toString().split(',')).collect { it.toString().trim() }.findAll { it }
+}
+
 def isBgzf(f) {
     if (!f || !f.exists() || f.size() < 28) return false
     def raf = new RandomAccessFile(f.toFile(), 'r')
@@ -56,11 +71,20 @@ workflow REFERENCES {
                     params.references_chromosomes.toString().split(',')).collect { it.toString().trim() }
         def pops = (params.kg_populations instanceof Collection ? params.kg_populations :
                     params.kg_populations.toString().split(',')).collect { it.toString().trim().toUpperCase() }
+        def recipes = (params.references_recipes instanceof Collection ? params.references_recipes :
+                       params.references_recipes.toString().split(',')).collect { it.toString().trim() }
+        def unknown = recipes - ['kg_phase3', 'magma_gene_loc', 'magma_g1000', 'msigdb']
+        if (unknown) error "--references_recipes: unknown ${unknown}"
+        def outdir = file(params.outdir).toAbsolutePath()
+        def sheet_rows = []
+        ready = Channel.empty()
+
         def index = params.kg_index_html ? file(params.kg_index_html, checkIfExists: true) : file("${projectDir}/assets/NO_FILE_INDEX")
         // where existing VCFs are looked for: --kg_vcf_dir, then this references dir's own downloads
         def vcfDirs = ([params.kg_vcf_dir, "${params.outdir}/1kg_phase3_hg19/vcf"].findAll { it }).collect { it.toString() }
         def lockFile = vcfDirs.collect { file("${it}/checksums.md5") }.find { it.exists() } ?: file("${projectDir}/assets/NO_FILE_LOCK")
 
+        if ('kg_phase3' in recipes) {
         KG_RESOLVE_FILES(chrs, index)
         resolved = KG_RESOLVE_FILES.out.files.splitCsv(header: true, sep: '\t')
             .map { r -> [r, localVcf(vcfDirs, r.chr, r.file)] }
@@ -100,11 +124,50 @@ workflow REFERENCES {
             hg19.map { p, c, files -> ["${p}:${c}", p, c, files] }
                 .join(LIFTOVER_PANEL.out.bim)
                 .map { k, p, c, files, bim -> [p, c, [files[0], bim, files[2]]] })
-        bfiles = KG_SORT_PANEL.out.bfile
+        ready = ready.mix(KG_SORT_PANEL.out.bfile.map { 'kg' })
+        sheet_rows += pops.collect { p -> ['ld_panel', "${outdir}/1kg_phase3_hg38/plink/${p}/1KG_${p}.chr{chr}", '38', p, 'bfile'] }
+        }
 
-        def outdir = file(params.outdir).toAbsolutePath()
-        def sheet_rows = pops.collect { p -> ['ld_panel', "${outdir}/1kg_phase3_hg38/plink/${p}/1KG_${p}.chr{chr}", '38', p, 'bfile'] }
-        WRITE_REFERENCE_SHEET(sheet_rows, bfiles.collect())
+        // ── MAGMA gene locations (hg38) and MAGMA's own 1000G LD reference (hg19) ─────────────────────────────────
+        magma_dl = Channel.empty()
+        if ('magma_gene_loc' in recipes) {
+            magma_dl = magma_dl.mix(Channel.of(['gene_loc', 'magma', params.magma_gene_loc_url, 'NCBI38.gene.loc', false]))
+            sheet_rows << ['magma_gene_loc', "${outdir}/magma/NCBI38.gene.loc", '38', 'ALL', '']
+        }
+        if ('magma_g1000' in recipes) {
+            def g1000_pops = paramValues(params.magma_g1000_populations).collect { it.toLowerCase() }
+            magma_dl = magma_dl.mix(Channel.fromList(g1000_pops.collect { p ->
+                ["g1000:${p}", 'magma/g1000_zip', params.magma_g1000_url.replace('{pop}', p), "g1000_${p}.zip", false] }))
+            sheet_rows += g1000_pops.collect { p -> ['magma_g1000', "${outdir}/magma/g1000/g1000_${p}", '19', p.toUpperCase(), 'bfile'] }
+        }
+        DOWNLOAD_MAGMA(magma_dl)
+        UNZIP_FLAT(DOWNLOAD_MAGMA.out.file.filter { it[0].startsWith('g1000:') }.map { k, f, m -> [k, 'magma/g1000', f] })
+        ready = ready.mix(DOWNLOAD_MAGMA.out.file.filter { it[0] == 'gene_loc' }.map { 'gene_loc' }, UNZIP_FLAT.out.files.map { 'g1000' })
+
+        // ── MSigDB (may need a login: failures are skipped, see DOWNLOAD_MSIGDB in nextflow.config) ────────────────
+        if ('msigdb' in recipes) {
+            def rel = params.msigdb_release
+            DOWNLOAD_MSIGDB(Channel.fromList(paramValues(params.msigdb_collections).collect { c ->
+                def name = "${c}.v${rel}.entrez.gmt"
+                ["msigdb:${c}", 'msigdb', params.msigdb_base_url.replaceAll('/*$', '/') + "${rel}/${name}", name, false] }))
+            ready = ready.mix(DOWNLOAD_MSIGDB.out.file.map { 'msigdb' })
+            sheet_rows << ['gene_sets', "${outdir}/msigdb/*.entrez.gmt", 'NA', 'ALL', '']
+        }
+
+        // keep rows for things built by earlier references runs, so running one recipe doesn't drop the others
+        def have = sheet_rows.collect { "${it[0]}:${it[3]}" } as Set
+        def previous = []
+        ['EUR', 'AFR', 'AMR', 'EAS', 'SAS'].each { p ->
+            if (file("${outdir}/1kg_phase3_hg38/plink/${p}/1KG_${p}.chr1.bed").exists())
+                previous << ['ld_panel', "${outdir}/1kg_phase3_hg38/plink/${p}/1KG_${p}.chr{chr}", '38', p, 'bfile']
+            if (file("${outdir}/magma/g1000/g1000_${p.toLowerCase()}.bed").exists())
+                previous << ['magma_g1000', "${outdir}/magma/g1000/g1000_${p.toLowerCase()}", '19', p, 'bfile']
+        }
+        if (file("${outdir}/magma/NCBI38.gene.loc").exists()) previous << ['magma_gene_loc', "${outdir}/magma/NCBI38.gene.loc", '38', 'ALL', '']
+        if (files("${outdir}/msigdb/*.entrez.gmt")) previous << ['gene_sets', "${outdir}/msigdb/*.entrez.gmt", 'NA', 'ALL', '']
+        sheet_rows += previous.findAll { !("${it[0]}:${it[3]}" in have) }
+
+        WRITE_REFERENCE_SHEET(sheet_rows, ready.collect().ifEmpty(['none']))
 
     emit:
         sheet = WRITE_REFERENCE_SHEET.out.sheet
