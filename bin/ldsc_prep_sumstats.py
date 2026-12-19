@@ -71,7 +71,11 @@ def main():
     p.add_argument('--min-snps', type=int, default=100000)
     p.add_argument('--n-col', default='n', help='sample-size column for LDSC N (n, or n_events for survival)')
     a = p.parse_args()
-    ss = pd.read_csv(a.input, sep='\t', dtype={'chromosome': str})
+    # read only the columns needed: a full 4.7M-row GWAS-SSF file with ~20 extra columns ran out of memory in Docker
+    cols = pd.read_csv(a.input, sep='\t', nrows=0).columns
+    need = ['chromosome', 'base_pair_location', 'effect_allele', 'other_allele', 'beta', 'standard_error', 'n', a.n_col]
+    ss = pd.read_csv(a.input, sep='\t', usecols=[c for c in dict.fromkeys(need) if c in cols],
+                     dtype={'chromosome': str, 'effect_allele': str, 'other_allele': str})
     ref_cols = pd.read_parquet(a.ref + '.l2.ldscore.parquet').columns
     ref = pd.read_parquet(a.ref + '.l2.ldscore.parquet', columns=[c for c in ['CHR', 'SNP', 'BP', 'A1', 'A2'] if c in ref_cols])
     out, counts = prep(ss, ref, a.n_col)

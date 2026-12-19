@@ -57,3 +57,33 @@ def test_merge_known_loci_and_provenance(tmp_path):
     assert df.loc[0, 'Region_Overlap_Curated_Loci'] == 'UNC13A'
     assert bool(df.loc[0, 'Known_From_Curated']) and bool(df.loc[0, 'Known_From_GWAS_Catalog'])
     assert not bool(df.loc[1, 'Known_From_Curated']) and df.loc[1, 'Region_Overlap_Sources'] == ''
+
+
+def test_replication_lookup_aligns_to_the_risk_allele(tmp_path):
+    import pandas as pd
+    from replication_lookup import known_variants, lookup, read_sumstats, summarise
+    table = pd.DataFrame({
+        'CHR_ID': ['19', '1', '5', '9'], 'CHR_POS': ['17641880', '7032722', '142636127', '100'],
+        'SNPS': ['rs12608932', 'rs2412208', 'rs11738209', 'rsX'],
+        'MAPPED_TRAIT': ['ALS survival', 'sporadic amyotrophic lateral sclerosis', 'height', 'amyotrophic lateral sclerosis'],
+        'MAPPED_TRAIT_URI': ['EFO_0000253', 'http://purl.obolibrary.org/obo/MONDO_0005145', 'EFO_0004339', 'MONDO_0004976'],
+        'PUBMEDID': ['', '27244217', '1', '2'],
+        'STUDY ACCESSION': ['curated:als:UNC13A', 'GCST1', 'GCST2', 'GCST3'],
+        'P-VALUE': ['', '4e-08', '1e-9', '1e-9'],
+        'DISEASE/TRAIT': ['ALS survival', 'Survival in sporadic amyotrophic lateral sclerosis', 'Height', 'ALS'],
+        'STRONGEST SNP-RISK ALLELE': ['rs12608932-C', 'rs2412208-G', 'rs11738209-A', 'rsX-?'],
+        'OR or BETA': ['', '1.2', '0.1', '1.1']})
+    known, counts = known_variants(table, ['amyotrophic lateral sclerosis', 'MONDO_0004976'])
+    assert counts['catalog_rows'] == 3 and counts['catalog_rows_matching_traits'] == 2 and counts['curated_rows'] == 1
+    ss = tmp_path / 'ss.tsv.gz'
+    pd.DataFrame({'chromosome': ['19', '1', '5'], 'base_pair_location': [17641880, 7032722, 142636127],
+                  'effect_allele': ['C', 'T', 'A'], 'other_allele': ['A', 'G', 'T'], 'effect_allele_frequency': [0.37, 0.2, 0.1],
+                  'beta': [0.0986, 0.05, 0.3], 'standard_error': [0.0243, 0.03, 0.1], 'p_value': [5e-5, 0.1, 0.003],
+                  'variant_id': ['a', 'b', 'c'], 'n': [1, 1, 1]}).to_csv(ss, sep='\t', index=False, compression='gzip')
+    res = lookup(known, read_sumstats(str(ss), set(zip(known['chr'], known['pos'])))).set_index('SNPS')
+    assert bool(res.loc['rs12608932', 'concordant']) and res.loc['rs12608932', 'beta_for_reported_risk_allele'] == 0.0986
+    assert res.loc['rs2412208', 'beta_for_reported_risk_allele'] == -0.05 and not bool(res.loc['rs2412208', 'concordant'])
+    assert not bool(res.loc['rsX', 'found']) and 'rs11738209' not in res.index     # height row not a trait of interest
+    s = summarise(res.reset_index())
+    assert s['all'] == {'variants': 3, 'found': 2, 'nominal_p05': 1, 'with_direction': 2, 'concordant': 1,
+                        'sign_test_p_one_sided': 0.75}

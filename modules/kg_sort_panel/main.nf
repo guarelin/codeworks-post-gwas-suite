@@ -5,7 +5,8 @@
 process KG_SORT_PANEL {
     tag "${pop}.${chr}"
     label 'process_medium'
-    publishDir "${params.outdir}/1kg_phase3_hg38/plink/${pop}", mode: params.publish_dir_mode
+    // outputs live in out/ (the inputs already use the final names); saveAs drops that subfolder when publishing
+    publishDir "${params.outdir}/1kg_phase3_hg38/plink/${pop}", mode: params.publish_dir_mode, saveAs: { it.tokenize('/')[-1] }
 
     input:
         tuple val(pop), val(chr), path(bfile)   // [bed, lifted bim, fam], all named 1KG_<pop>.chr<chr>.*

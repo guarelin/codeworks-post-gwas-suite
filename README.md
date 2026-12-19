@@ -75,6 +75,9 @@ ancestry without its own entry); `format` is `bfile` (default) or `pfile` for PL
   `clump/{Output,LD,Results}/`, `clump/plots/`. Same layout as pmbb-nf-toolkit-plink2-clump.
   `all_{clumps,loci}.known_overlap.csv` adds which source matched each locus (`gwas_catalog`, `curated:<list>`).
   `--traits_of_interest` matches trait names and EFO/MONDO IDs (for ALS: EFO_0000253, MONDO_0004976).
+- `known_loci/<analysis>.known_loci_replication.{tsv,json}`: every curated variant and every catalog row for the
+  traits of interest looked up in the full sumstats (clumped or not): found, beta/SE/p, effect aligned to the reported
+  risk allele, direction concordance and a sign test; the JSON also counts catalog rows per trait.
 - `references/liftover/*.liftover.json`: per hg19 panel `.bim`, variants kept, unmapped, moved chromosome or out of order
 - `run_plan.tsv`: every requested analysis × sumstats, run or skipped and why
 - `manifest.json` (I/O standard v0)

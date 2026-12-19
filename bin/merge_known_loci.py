@@ -6,7 +6,8 @@ so lookup_clumps_in_catalog.py (unchanged from plink2-clump) checks both at once
 Provenance travels in STUDY ACCESSION, which the lookup copies into its match JSON: catalog rows keep their GCST
 accession; curated rows get curated:<list>:<locus>. add_overlap_provenance.py turns that into flag columns.
 
-Curated list (TSV, hg38): chromosome, base_pair_location, trait required; locus, rsid, efo, pmid optional.
+Curated list (TSV, hg38): chromosome, base_pair_location, trait required; locus, rsid, efo, pmid optional, and
+risk_allele / effect (the reported risk allele and its OR, HR or beta) for direction checks in replication_lookup.py.
 The list name is the file name without .tsv.
 """
 import argparse
@@ -35,6 +36,10 @@ def curated_rows(path):
         'PUBMEDID': df['pmid'] if 'pmid' in df.columns else '',
         'STUDY ACCESSION': 'curated:' + name + ':' + locus,
         'P-VALUE': '',
+        'DISEASE/TRAIT': df['trait'],
+        'STRONGEST SNP-RISK ALLELE': ((df['rsid'] if 'rsid' in df.columns else locus) + '-' + df['risk_allele'])
+                                     if 'risk_allele' in df.columns else '',
+        'OR or BETA': df['effect'] if 'effect' in df.columns else '',
     })
 
 

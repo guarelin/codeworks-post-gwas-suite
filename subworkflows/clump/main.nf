@@ -4,7 +4,8 @@
  * bin/ scripts and output layout are kept so fixes can move between the two.
  * Known loci: the GWAS Catalog (--gwas_catalog_lookup) and/or curated lists (reference sheet `known_loci`, hg38 TSVs)
  * are merged into one lookup table (MERGE_KNOWN_LOCI) so the ported lookup checks both; ADD_OVERLAP_PROVENANCE then
- * says which source matched (all_{clumps,loci}.known_overlap.csv).
+ * says which source matched (all_{clumps,loci}.known_overlap.csv), and REPLICATION_LOOKUP looks every known variant up
+ * in each analysis' sumstats (known_loci/<analysis>.known_loci_replication.{tsv,json}).
  * take:  sumstats  [meta, harmonized.tsv.gz]  (rows the plan runs clump for)
  *        ld_ref    [analysis, chr, ld_format, [ld files]]  (the ancestry-matched panel per analysis x chromosome)
  *        curated   list of curated known-loci TSVs (may be empty)
@@ -23,6 +24,7 @@ include { SPLIT_GWAS_CATALOG_ROWS }   from '../../modules/split_gwas_catalog_row
 include { LOOKUP_CLUMPS_IN_CATALOG }  from '../../modules/lookup_clumps_in_catalog'
 include { MERGE_KNOWN_LOCI }          from '../../modules/merge_known_loci'
 include { ADD_OVERLAP_PROVENANCE }    from '../../modules/add_overlap_provenance'
+include { REPLICATION_LOOKUP }        from '../../modules/replication_lookup'
 
 // MIN_P from a <analysis>.<chr>.min_p.csv (rows ANALYSIS, CHR, MIN_P); 2 when it can't be read.
 def readMinP(f) {
@@ -84,6 +86,8 @@ workflow CLUMP {
             MERGE_KNOWN_LOCI(split_catalog, curated ?: [file("${projectDir}/assets/NO_FILE_CURATED")])
             LOOKUP_CLUMPS_IN_CATALOG(MERGE_KNOWN_LOCI.out.table, COMPILE_RESULTS.out.clumps, COMPILE_RESULTS.out.loci)
             ADD_OVERLAP_PROVENANCE(LOOKUP_CLUMPS_IN_CATALOG.out.overlap)
+            // every known variant looked up in each analysis' full sumstats, clumped or not
+            REPLICATION_LOOKUP(sumstats.combine(MERGE_KNOWN_LOCI.out.table))
         }
 
     emit:
