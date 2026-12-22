@@ -48,8 +48,9 @@ def longest_nondecreasing(values):
     return out[::-1]
 
 
-def apply_bim_liftover(bim, lifted):
-    """bim (BIM_COLS, original order) + liftOver BED6 output (name = row number) -> (new bim, counts)."""
+def apply_bim_liftover(bim, lifted, offset=0):
+    """bim (BIM_COLS, original order) + liftOver BED6 output (name = row number within bim) -> (new bim, counts).
+    offset: row number of bim's first row in the whole file, so placeholder IDs stay unique across chromosome blocks."""
     bim = bim.reset_index(drop=True).copy()
     counts = {'input': int(len(bim))}
     bim['chr_n'] = normalize_chrom(bim['chr'])
@@ -98,7 +99,7 @@ def apply_bim_liftover(bim, lifted):
     keep &= ~collide
 
     drop = ~keep
-    out.loc[drop, 'id'] = ['liftover_dropped_%d' % i for i in out.index[drop]]
+    out.loc[drop, 'id'] = ['liftover_dropped_%d' % (i + offset) for i in out.index[drop]]
     out.loc[drop, 'a1'] = 'N'
     out.loc[drop, 'a2'] = '.'
     # dropped rows take the previous kept position on their chromosome (1 before the first one)
@@ -107,6 +108,34 @@ def apply_bim_liftover(bim, lifted):
     out['cm'] = 0
     counts['kept'] = int(keep.sum())
     return out[BIM_COLS], counts
+
+
+def chromosome_blocks(path, chunksize=2_000_000):
+    """Yield the .bim one chromosome (contiguous run) at a time."""
+    pending = None
+    for chunk in pd.read_csv(path, sep=r'\s+', header=None, names=BIM_COLS, chunksize=chunksize,
+                             dtype={'chr': str, 'id': str, 'a1': str, 'a2': str}):
+        if pending is not None:
+            chunk = pd.concat([pending, chunk], ignore_index=True)
+        change = chunk['chr'].ne(chunk['chr'].shift()).cumsum()
+        groups = [g for _, g in chunk.groupby(change, sort=False)]
+        for g in groups[:-1]:
+            yield g.reset_index(drop=True)
+        pending = groups[-1]
+    if pending is not None and len(pending):
+        yield pending.reset_index(drop=True)
+
+
+def lift_block(bim, chain, liftover, wd, offset):
+    bed, out_bed, unmapped = (os.path.join(wd, x) for x in ('in.bed', 'out.bed', 'unmapped.bed'))
+    pd.DataFrame({'c': 'chr' + normalize_chrom(bim['chr']), 's': bim['pos'].astype('int64') - 1,
+                  'e': bim['pos'].astype('int64'), 'n': np.arange(len(bim)), 'sc': 0, 'st': '+'}
+                 ).to_csv(bed, sep='\t', header=False, index=False)
+    subprocess.run([liftover, bed, chain, out_bed, unmapped], check=True)
+    lifted = (pd.read_csv(out_bed, sep='\t', header=None, names=['chrom', 'start', 'end', 'name', 'score', 'strand'],
+                          dtype={'chrom': str}) if os.path.getsize(out_bed) else
+              pd.DataFrame(columns=['chrom', 'start', 'end', 'name', 'score', 'strand']))
+    return apply_bim_liftover(bim, lifted, offset)
 
 
 def main():
@@ -123,19 +152,18 @@ def main():
         raise SystemExit('refusing to write %s: it is the input .bim or a symlink' % a.out)
     if os.path.realpath(a.out) == os.path.realpath(a.bim):
         raise SystemExit('refusing to write %s: same file as the input .bim' % a.out)
-    bim = pd.read_csv(a.bim, sep=r'\s+', header=None, names=BIM_COLS, dtype={'chr': str, 'id': str, 'a1': str, 'a2': str})
-    with tempfile.TemporaryDirectory(dir='.') as wd:
-        bed, out_bed, unmapped = (os.path.join(wd, x) for x in ('in.bed', 'out.bed', 'unmapped.bed'))
-        pd.DataFrame({'c': 'chr' + normalize_chrom(bim['chr']), 's': bim['pos'].astype('int64') - 1,
-                      'e': bim['pos'].astype('int64'), 'n': np.arange(len(bim)), 'sc': 0, 'st': '+'}
-                     ).to_csv(bed, sep='\t', header=False, index=False)
-        subprocess.run([a.liftover, bed, a.chain, out_bed, unmapped], check=True)
-        lifted = (pd.read_csv(out_bed, sep='\t', header=None, names=['chrom', 'start', 'end', 'name', 'score', 'strand'],
-                              dtype={'chrom': str}) if os.path.getsize(out_bed) else
-                  pd.DataFrame(columns=['chrom', 'start', 'end', 'name', 'score', 'strand']))
-    out, counts = apply_bim_liftover(bim, lifted)
+    # one chromosome at a time (the .bim is chromosome-contiguous, as PLINK requires): memory stays at one chromosome
+    # even for a whole-genome panel with tens of millions of variants
+    totals, offset = {}, 0
+    with open(a.out, 'w') as out_fh, tempfile.TemporaryDirectory(dir='.') as wd:
+        for block in chromosome_blocks(a.bim):
+            out, counts = lift_block(block, a.chain, a.liftover, wd, offset)
+            out.to_csv(out_fh, sep='\t', header=False, index=False)
+            for k, v in counts.items():
+                totals[k] = totals.get(k, 0) + v
+            offset += len(block)
+    counts = totals
     counts['bim'] = os.path.basename(a.bim)
-    out.to_csv(a.out, sep='\t', header=False, index=False)
     json.dump(counts, open(a.report, 'w'), indent=2)
     print(json.dumps(counts))
     if counts['kept'] / max(counts['input'], 1) < a.min_kept_fraction:

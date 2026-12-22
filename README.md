@@ -34,7 +34,7 @@ Recipes (`--references_recipes`, default `kg_phase3,magma_gene_loc,magma_g1000`)
 |---|---|---|
 | `kg_phase3` | sorted, deduplicated hg38 PLINK panels per population (`--kg_populations`) | 1000 Genomes phase 3 VCFs (EBI), lifted |
 | `magma_gene_loc` | `magma/NCBI38.gene.loc` | MAGMA GitHub repo, `auxiliary/` |
-| `magma_g1000` | `magma/g1000/g1000_<pop>.*` (PLINK + `.synonyms`, hg19, rsIDs); MAGMA's LD reference with `--magma_panel magma_g1000` | MAGMA's Zenodo record |
+| `magma_g1000` | `magma/g1000_hg38/<POP>/g1000_<pop>.chr<chr>.*`: MAGMA's 1000G reference split by chromosome, lifted and sorted to hg38 (rsIDs kept); MAGMA's LD reference with `--magma_panel magma_g1000` | MAGMA's Zenodo record |
 | `msigdb` | `msigdb/<collection>.v<release>.entrez.gmt` (`--msigdb_collections`) | Broad MSigDB release directory; may need a login, failures are skipped |
 
 `reference_sheet.csv` lists everything built by this or earlier references runs in the same folder.

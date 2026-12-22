@@ -3,8 +3,13 @@
 ## Contract (PMBB geno-pheno toolkit)
 - Every process: one resource label (process_single|low|medium|high|long|high_memory) and a `stub:` block.
 - Every param is in nextflow_schema.json with type + description. Output goes to `outdir`; nothing is read back from it.
-- No absolute paths, queue names, hostnames or PMBB identifiers. Site config lives elsewhere.
-- Docker build context is docker/ only; tools on the image PATH; `docker/smoke.sh` checks every tool.
+- No absolute paths, queue names, hostnames or PMBB identifiers. Site config lives in pmbb-nf-toolkit-site (LPC) or the
+  user's project repo (e.g. SCG). `pre-commit run --all-files` runs the -actions scrub check.
+- Docker build context is docker/ only. Never COPY pipeline code into the image. Image works under Singularity: tools on
+  the image's ENV PATH (no entrypoint/activation), `procps` installed, `docker/smoke.sh` checks every tool and package.
+- Follow pmbb-nf-toolkit-actions CONVENTIONS.md and VERSIONING.md (local clones in ALS_Survival_Analysis/geno-pheno-tk-repos).
+- Overhaul plan (pmbb-nf-toolkit-site docs/OVERHAUL_PLAN.md): post-GWAS is Phase 7, one repo per module. How this
+  suite maps onto it is an open question for Zach (docs/NOTE_for_Zach_phase7.md); don't port GWAMA (Phase 3) meanwhile.
 - Nextflow 24.04.3 exactly. Inside a workflow block, don't `def` a variable whose initializer reads the
   workflow's undeclared variables (channels). Top-level constants are functions (`analysesSpec()`, `formats()`).
 - manifest.version and process.container carry `// x-release-please-version`. Conventional Commits.
@@ -42,6 +47,8 @@
 - A `path` input given a list of one file arrives as a single Path: `.join()`/`.findAll()` then walk the path's
   components. Wrap first: `(x instanceof List ? x : [x])`. A one-item queue channel fed next to a many-item one is
   consumed once: use `.first()` (or Channel.value) for shared single inputs.
+- publishDir `enabled:` is evaluated at definition time and can't use task inputs; to skip publishing per task, use
+  `saveAs: { fn -> cond ? fn : null }` (saveAs runs per file with inputs in scope).
 - Don't name script functions after Nextflow operators (toList, collect, map, ...): it shadows them
   (`toList` did; renamed `paramList`).
 - Known loci: the GWAS Catalog and curated lists (reference sheet `known_loci`, hg38 TSV) are merged into one table
@@ -52,7 +59,8 @@
   process names and bin/ scripts unchanged so fixes can move both ways. Runs in pennbiobank/plink2-clump:1.0.0.
 - Out of scope: PRS weights (P+T, PRS-CS(x), LDpred2: separate PRS pipeline, see GenoPred) and plink2-score.
 - MAGMA (subworkflows/magma): LD reference = ld_panel (hg38, bfile) by default, or MAGMA's own g1000 files with
-  `--magma_panel magma_g1000` (hg19 bfile + .synonyms; .bim lifted in the run like any hg19 panel). Annotation per
+  `--magma_panel magma_g1000` (references mode splits MAGMA's hg19 g1000 by chromosome, lifts and sorts it to hg38).
+  liftover_bim.py works one chromosome at a time, so whole-genome hg19 panels fit in memory. Annotation per
   ancestry, gene test per (analysis, chr) with --batch, merge, gene sets per GMT collection (Entrez IDs), summary.
   MAGMA's license forbids redistribution: no MAGMA image; the user's binary (`--magma_binary`) is staged and copied
   into each MAGMA task (base image). Tests run MAGMA only when MAGMA_BINARY is set. `survival_n` (events/total) sets N for survival traits in LDSC and MAGMA.

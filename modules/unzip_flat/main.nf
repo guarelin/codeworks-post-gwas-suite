@@ -2,7 +2,9 @@
 process UNZIP_FLAT {
     tag "${zip.name}"
     label 'process_single'
-    publishDir "${params.outdir}/${subdir}", mode: params.publish_dir_mode, saveAs: { it.tokenize('/')[-1] }
+    // subdir '' = intermediate only (e.g. MAGMA's hg19 g1000 before it is split, lifted and sorted): saveAs runs per
+    // file with the task's inputs in scope and returning null skips publishing (enabled: can't see task inputs)
+    publishDir "${params.outdir}/${subdir}", mode: params.publish_dir_mode, saveAs: { fn -> subdir ? fn.tokenize('/')[-1] : null }
 
     input:
         tuple val(key), val(subdir), path(zip)
@@ -13,14 +15,15 @@ process UNZIP_FLAT {
     script:
         """
         python3 - <<'PY'
-import os, zipfile
+import os, shutil, zipfile
 os.makedirs('out', exist_ok=True)
 with zipfile.ZipFile('${zip}') as z:
     for info in z.infolist():
         name = os.path.basename(info.filename)
         if name and not info.is_dir():
-            with open(os.path.join('out', name), 'wb') as fh:
-                fh.write(z.read(info))
+            # stream in 16 MB chunks: genotype files can be larger than the task's memory
+            with z.open(info) as src, open(os.path.join('out', name), 'wb') as dst:
+                shutil.copyfileobj(src, dst, 16 << 20)
 print(sorted(os.listdir('out')))
 PY
         """

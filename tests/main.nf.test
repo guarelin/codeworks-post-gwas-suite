@@ -136,9 +136,8 @@ nextflow_pipeline {
             assert workflow.success
             // KG_RESOLVE_FILES; DOWNLOAD_CHECKED 2x (VCF + .tbi) per chromosome + the panel = 5; KG_CHECK_LOCK;
             // KG_POP_KEEP; KG_VCF_TO_BFILE 2 populations x chr22 = 2; KG_SEX_FILE; KG_VCF_TO_BFILE_X 2 populations = 2;
-            // LIFTOVER_PANEL 4; KG_SORT_PANEL 4; DOWNLOAD_MAGMA 2 (NCBI38.gene.loc + g1000_eur.zip, default recipes);
-            // UNZIP_FLAT (g1000_eur); WRITE_REFERENCE_SHEET
-            assert workflow.trace.tasks().size() == 25
+            // LIFTOVER_PANEL 4; KG_SORT_PANEL 4; DOWNLOAD_MAGMA (NCBI38.gene.loc, default recipes); WRITE_REFERENCE_SHEET
+            assert workflow.trace.tasks().size() == 23
             def sheet = path("$outputDir/reference_sheet.csv").readLines()
             assert sheet[0] == 'resource,path,build,ancestry,format'
             def panels = sheet.drop(1).findAll { it.startsWith('ld_panel,') }

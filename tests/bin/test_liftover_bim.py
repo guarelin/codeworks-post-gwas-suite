@@ -74,3 +74,14 @@ def test_collisions_after_liftover_are_all_dropped():
     assert c['collisions_dropped'] == 2 and c['kept'] == 1
     assert out['id'].tolist()[3] == '8:3000:C:T' and out['id'].str.startswith('liftover_dropped_').sum() == 3
     assert not out.loc[~out['id'].str.startswith('liftover_dropped_'), 'id'].duplicated().any()
+
+
+def test_chromosome_blocks_and_offset(tmp_path):
+    from liftover_bim import chromosome_blocks
+    f = tmp_path / 'p.bim'
+    f.write_text(''.join('%s\tv%d\t0\t%d\tA\tG\n' % (c, i, 100 + i) for i, c in enumerate(['1'] * 5 + ['2'] * 3 + ['3'] * 4)))
+    blocks = list(chromosome_blocks(str(f), chunksize=2))
+    assert [b['chr'].iloc[0] for b in blocks] == ['1', '2', '3'] and [len(b) for b in blocks] == [5, 3, 4]
+    bim = pd.DataFrame([['2', 'x', 0, 100, 'A', 'G']], columns=BIM_COLS)
+    out, c = apply_bim_liftover(bim, lifted([]), offset=5)
+    assert out['id'].tolist() == ['liftover_dropped_5']      # global row number, unique across blocks

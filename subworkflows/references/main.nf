@@ -18,8 +18,9 @@
  * The hg19 PLINK files are work-directory intermediates, never published.
  *
  * magma_gene_loc  NCBI38.gene.loc from the MAGMA GitHub repo (auxiliary/) -> magma/; reference sheet magma_gene_loc.
- * magma_g1000     MAGMA's own 1000G LD reference per population (Zenodo; PLINK bfile + .synonyms, hg19, rsIDs) ->
- *                 magma/g1000/; magma_g1000 rows. MAGMA uses it with --magma_panel magma_g1000 (.bim lifted in the run).
+ * magma_g1000     MAGMA's own 1000G LD reference per population (Zenodo; PLINK bfile + .synonyms, hg19, rsIDs): unpacked
+ *                 (work dir only), split by chromosome, .bim lifted, deduplicated and sorted -> magma/g1000_hg38/<POP>/
+ *                 g1000_<pop>.chr<chr>.* (hg38; rsIDs kept); magma_g1000 rows. MAGMA uses it with --magma_panel magma_g1000.
  * msigdb          MSigDB Entrez GMTs (--msigdb_collections) from the Broad release directory -> msigdb/. MSigDB may ask
  *                 for a (free) login: a failed download is skipped with a warning; download by hand into msigdb/.
  */
@@ -28,6 +29,10 @@ include { DOWNLOAD_CHECKED }      from '../../modules/download_checked'
 include { DOWNLOAD_CHECKED as DOWNLOAD_MAGMA }  from '../../modules/download_checked'
 include { DOWNLOAD_CHECKED as DOWNLOAD_MSIGDB } from '../../modules/download_checked'
 include { UNZIP_FLAT }            from '../../modules/unzip_flat'
+include { RECORD_VCF_DIRS }       from '../../modules/record_vcf_dirs'
+include { SPLIT_BFILE_CHR }       from '../../modules/split_bfile_chr'
+include { LIFTOVER_PANEL as LIFTOVER_G1000 } from '../../modules/liftover_panel'
+include { SORT_PANEL }            from '../../modules/sort_panel'
 include { MD5_FILE }              from '../../modules/md5_file'
 include { KG_CHECK_LOCK }         from '../../modules/kg_check_lock'
 include { KG_POP_KEEP }           from '../../modules/kg_pop_keep'
@@ -78,13 +83,23 @@ workflow REFERENCES {
         def outdir = file(params.outdir).toAbsolutePath()
         def sheet_rows = []
         ready = Channel.empty()
+        chain = Channel.value(file(params.chain_hg19_to_hg38, checkIfExists: !params.chain_hg19_to_hg38.toString().contains('://')))
 
         def index = params.kg_index_html ? file(params.kg_index_html, checkIfExists: true) : file("${projectDir}/assets/NO_FILE_INDEX")
-        // where existing VCFs are looked for: --kg_vcf_dir, then this references dir's own downloads
-        def vcfDirs = ([params.kg_vcf_dir, "${params.outdir}/1kg_phase3_hg19/vcf"].findAll { it }).collect { it.toString() }
+        // where existing VCFs are looked for: --kg_vcf_dir, any directory a previous run recorded (local_vcf_dirs.txt),
+        // then this references dir's own downloads
+        def ownDir = "${params.outdir}/1kg_phase3_hg19/vcf"
+        def recorded = file("${ownDir}/local_vcf_dirs.txt").exists() ?
+            file("${ownDir}/local_vcf_dirs.txt").readLines()*.trim().findAll { it } : []
+        def externalDirs = ([params.kg_vcf_dir] + recorded).findAll { it }.collect { file(it.toString()).toAbsolutePath().toString() }.unique()
+        def vcfDirs = externalDirs + [ownDir]
         def lockFile = vcfDirs.collect { file("${it}/checksums.md5") }.find { it.exists() } ?: file("${projectDir}/assets/NO_FILE_LOCK")
 
         if ('kg_phase3' in recipes) {
+        if (externalDirs) {
+            log.info "references: looking for existing 1000G VCFs in ${externalDirs.join(', ')}"
+            RECORD_VCF_DIRS(externalDirs)
+        }
         KG_RESOLVE_FILES(chrs, index)
         resolved = KG_RESOLVE_FILES.out.files.splitCsv(header: true, sep: '\t')
             .map { r -> [r, localVcf(vcfDirs, r.chr, r.file)] }
@@ -118,7 +133,6 @@ workflow REFERENCES {
         hg19 = KG_VCF_TO_BFILE.out.bfile.mix(KG_VCF_TO_BFILE_X.out.bfile)        // [pop, chr, [bed, bim, fam]]
 
         // lift each .bim to hg38, then drop placeholders/duplicates and sort into the published panel
-        chain = Channel.value(file(params.chain_hg19_to_hg38, checkIfExists: !params.chain_hg19_to_hg38.toString().contains('://')))
         LIFTOVER_PANEL(hg19.map { p, c, files -> ["${p}:${c}", files[1]] }, chain)
         KG_SORT_PANEL(
             hg19.map { p, c, files -> ["${p}:${c}", p, c, files] }
@@ -138,11 +152,24 @@ workflow REFERENCES {
             def g1000_pops = paramValues(params.magma_g1000_populations).collect { it.toLowerCase() }
             magma_dl = magma_dl.mix(Channel.fromList(g1000_pops.collect { p ->
                 ["g1000:${p}", 'magma/g1000_zip', params.magma_g1000_url.replace('{pop}', p), "g1000_${p}.zip", false] }))
-            sheet_rows += g1000_pops.collect { p -> ['magma_g1000', "${outdir}/magma/g1000/g1000_${p}", '19', p.toUpperCase(), 'bfile'] }
+            sheet_rows += g1000_pops.collect { p -> ['magma_g1000', "${outdir}/magma/g1000_hg38/${p.toUpperCase()}/g1000_${p}.chr{chr}", '38', p.toUpperCase(), 'bfile'] }
         }
         DOWNLOAD_MAGMA(magma_dl)
-        UNZIP_FLAT(DOWNLOAD_MAGMA.out.file.filter { it[0].startsWith('g1000:') }.map { k, f, m -> [k, 'magma/g1000', f] })
-        ready = ready.mix(DOWNLOAD_MAGMA.out.file.filter { it[0] == 'gene_loc' }.map { 'gene_loc' }, UNZIP_FLAT.out.files.map { 'g1000' })
+        // g1000: unpack (not published) -> per chromosome -> lift .bim -> sort -> published hg38 panel
+        UNZIP_FLAT(DOWNLOAD_MAGMA.out.file.filter { it[0].startsWith('g1000:') }.map { k, f, m -> [k, '', f] })
+        g1000_bfile = UNZIP_FLAT.out.files.map { k, files ->
+            def pop = k.tokenize(':')[1]
+            def f = files instanceof List ? files : [files]
+            [k, "g1000_${pop}", ['.bed', '.bim', '.fam'].collect { ext -> f.find { it.name.endsWith(ext) } }]
+        }
+        SPLIT_BFILE_CHR(g1000_bfile.combine(Channel.fromList(chrs)).map { k, name, bf, c -> [k, name, c, bf] })
+        LIFTOVER_G1000(SPLIT_BFILE_CHR.out.bfile.map { k, c, bf -> ["${k}:${c}", bf[1]] }, chain)
+        SORT_PANEL(SPLIT_BFILE_CHR.out.bfile.map { k, c, bf -> ["${k}:${c}", k, c, bf] }
+            .join(LIFTOVER_G1000.out.bim)
+            .map { kc, k, c, bf, bim ->
+                def pop = k.tokenize(':')[1]
+                ["magma/g1000_hg38/${pop.toUpperCase()}", "g1000_${pop}", c, [bf[0], bim, bf[2]]] })
+        ready = ready.mix(DOWNLOAD_MAGMA.out.file.filter { it[0] == 'gene_loc' }.map { 'gene_loc' }, SORT_PANEL.out.bfile.map { 'g1000' })
 
         // ── MSigDB (may need a login: failures are skipped, see DOWNLOAD_MSIGDB in nextflow.config) ────────────────
         if ('msigdb' in recipes) {
@@ -160,8 +187,8 @@ workflow REFERENCES {
         ['EUR', 'AFR', 'AMR', 'EAS', 'SAS'].each { p ->
             if (file("${outdir}/1kg_phase3_hg38/plink/${p}/1KG_${p}.chr1.bed").exists())
                 previous << ['ld_panel', "${outdir}/1kg_phase3_hg38/plink/${p}/1KG_${p}.chr{chr}", '38', p, 'bfile']
-            if (file("${outdir}/magma/g1000/g1000_${p.toLowerCase()}.bed").exists())
-                previous << ['magma_g1000', "${outdir}/magma/g1000/g1000_${p.toLowerCase()}", '19', p, 'bfile']
+            if (file("${outdir}/magma/g1000_hg38/${p}/g1000_${p.toLowerCase()}.chr1.bed").exists())
+                previous << ['magma_g1000', "${outdir}/magma/g1000_hg38/${p}/g1000_${p.toLowerCase()}.chr{chr}", '38', p, 'bfile']
         }
         if (file("${outdir}/magma/NCBI38.gene.loc").exists()) previous << ['magma_gene_loc', "${outdir}/magma/NCBI38.gene.loc", '38', 'ALL', '']
         if (files("${outdir}/msigdb/*.entrez.gmt")) previous << ['gene_sets', "${outdir}/msigdb/*.entrez.gmt", 'NA', 'ALL', '']

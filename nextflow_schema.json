@@ -325,8 +325,7 @@
           },
           "default": [
             "kg_phase3",
-            "magma_gene_loc",
-            "magma_g1000"
+            "magma_gene_loc"
           ],
           "description": "What to build: kg_phase3 (1000G phase 3 VCFs -> sorted hg38 PLINK panels per population), magma_gene_loc (NCBI38.gene.loc), magma_g1000 (MAGMA's 1000G LD reference per population: PLINK bfile + .synonyms, hg19, rsIDs; used for MAGMA with --magma_panel magma_g1000), msigdb (Entrez GMTs; may need a login). A list, or a comma-separated string on the command line."
         },
